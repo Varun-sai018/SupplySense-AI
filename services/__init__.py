@@ -16,8 +16,6 @@ _MAPPINGS = [
     ("dependency-engine", "dependency_engine"),
     ("pipeline-runner", "pipeline_runner"),
     ("realtime-api", "realtime_api"),
-    ("event-generator", "event_generator"),
-    ("kafka-producer", "kafka_producer"),
 ]
 
 for hyphen_name, underscore_name in _MAPPINGS:
