@@ -235,7 +235,11 @@ def process_event(event: dict, connection) -> Tuple[str, str]:
                 target_pipeline = match_row["pipeline_name"] if isinstance(match_row, dict) else match_row[0]
 
     if not target_pipeline:
-        target_pipeline = 'Demand Forecast Pipeline'
+        logger.info(
+            f"Terminal/unsubscribed dataset event '{dataset_name}' (event_id={event_id}): "
+            "no downstream pipeline dependency subscribed."
+        )
+        return "BLOCK", f"No downstream pipeline subscribes to dataset '{dataset_name}'"
 
     logger.info("--- Kafka Event Received ---")
     logger.info(f"Event ID       : {event_id}")

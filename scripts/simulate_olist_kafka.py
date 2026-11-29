@@ -39,7 +39,7 @@ class OlistKafkaSimulator:
         interval_seconds: float = 3.0,
         batch_size: int = 10,
         max_events: int = 5,
-        target_pipeline: str = "Demand Forecast Pipeline",
+        target_pipeline: str = "Olist Core Forecast Pipeline",
         cycle_dependencies: bool = True,
     ):
         self.interval_seconds = interval_seconds
@@ -95,10 +95,10 @@ class OlistKafkaSimulator:
                 source_change_id = f"sim:{batch_id}"
                 event_time_now = datetime.now(timezone.utc)
 
-                # Fetch and advance dataset_metadata for 'Orders'
+                # Fetch and advance dataset_metadata for 'Olist_Orders'
                 cursor = connection.cursor()
                 cursor.execute(
-                    "SELECT dataset_id, current_version, row_count FROM dataset_metadata WHERE dataset_name = 'Orders' FOR UPDATE"
+                    "SELECT dataset_id, current_version, row_count FROM dataset_metadata WHERE dataset_name = 'Olist_Orders' FOR UPDATE"
                 )
                 meta_row = cursor.fetchone()
                 if meta_row:
@@ -106,9 +106,7 @@ class OlistKafkaSimulator:
                     curr_ver = meta_row["current_version"] or 0
                     curr_cnt = meta_row["row_count"] or 0
                 else:
-                    dataset_id = 1
-                    curr_ver = 0
-                    curr_cnt = 0
+                    raise RuntimeError("Dataset 'Olist_Orders' not found in dataset_metadata")
 
                 new_version = curr_ver + 1
                 new_row_count = curr_cnt + len(batch_orders)
@@ -124,7 +122,7 @@ class OlistKafkaSimulator:
                 """,
                     (
                         dataset_id,
-                        "Orders",
+                        "Olist_Orders",
                         "DATASET_UPDATED",
                         event_time_now.strftime("%Y-%m-%d %H:%M:%S"),
                         new_version,
@@ -135,7 +133,7 @@ class OlistKafkaSimulator:
                 )
                 db_event_id = cursor.lastrowid
 
-                # Update Orders status to READY
+                # Update Olist_Orders status to READY
                 cursor.execute(
                     """
                     UPDATE dataset_metadata
@@ -143,18 +141,18 @@ class OlistKafkaSimulator:
                         row_count = %s,
                         status = 'READY',
                         last_updated_at = NOW()
-                    WHERE dataset_name = 'Orders'
+                    WHERE dataset_name = 'Olist_Orders'
                 """,
                     (new_version, new_row_count),
                 )
 
-                # If cycle_dependencies is enabled, also ensure dependent datasets ('Products', 'Sellers')
+                # If cycle_dependencies is enabled, also ensure dependent datasets ('Olist_Order_Items', 'Olist_Payments')
                 # are marked READY so that the Dependency Engine can satisfy the ALL condition
                 if self.cycle_dependencies and event_counter % 2 == 0:
                     cursor.execute(
-                        "UPDATE dataset_metadata SET status = 'READY', last_updated_at = NOW() WHERE dataset_name IN ('Products', 'Sellers')"
+                        "UPDATE dataset_metadata SET status = 'READY', last_updated_at = NOW() WHERE dataset_name IN ('Olist_Order_Items', 'Olist_Payments')"
                     )
-                    logger.info("  [Dependency Alignment] Marked 'Products' & 'Sellers' READY to fulfill ALL condition.")
+                    logger.info("  [Dependency Alignment] Marked 'Olist_Order_Items' & 'Olist_Payments' READY to fulfill ALL condition.")
 
                 connection.commit()
 
@@ -164,7 +162,7 @@ class OlistKafkaSimulator:
                 kafka_payload = {
                     "event_id": db_event_id,
                     "dataset_id": dataset_id,
-                    "dataset_name": "Orders",
+                    "dataset_name": "Olist_Orders",
                     "event_type": "DATASET_UPDATED",
                     "event_time": event_time_now.isoformat(),
                     "dataset_version": new_version,
@@ -210,7 +208,7 @@ if __name__ == "__main__":
     parser.add_argument("--interval", type=float, default=2.0, help="Interval in seconds between events")
     parser.add_argument("--batch-size", type=int, default=10, help="Number of orders per event")
     parser.add_argument("--max-events", type=int, default=3, help="Total number of events to produce")
-    parser.add_argument("--pipeline-name", type=str, default="Demand Forecast Pipeline", help="Target pipeline")
+    parser.add_argument("--pipeline-name", type=str, default="Olist Core Forecast Pipeline", help="Target pipeline")
     parser.add_argument("--no-deps", action="store_true", help="Do not auto-align dependencies to READY")
 
     args = parser.parse_args()

@@ -115,7 +115,7 @@ def verify_pipeline():
         interval_seconds=interval,
         batch_size=10,
         max_events=num_events,
-        target_pipeline="Demand Forecast Pipeline",
+        target_pipeline="Olist Core Forecast Pipeline",
         cycle_dependencies=True,
     )
     sim_start_time = time.time()

@@ -52,7 +52,7 @@ os.environ.setdefault("DB_NAME", "supplysense")
 os.environ.setdefault("KAFKA_BROKER", "kafka:29092" if os.path.exists("/.dockerenv") else "localhost:9092")
 os.environ.setdefault("KAFKA_TOPIC_EVENTS", "dataset-events")
 os.environ.setdefault("KAFKA_CONSUMER_GROUP", "dependency-engine")
-os.environ.setdefault("OLIST_DATA_DIR", os.path.join(REPO_ROOT, "data", "raw_csv"))
+os.environ.setdefault("OLIST_DATA_DIR", os.path.join(REPO_ROOT, "Olist"))
 
 
 def _resolve_paths():

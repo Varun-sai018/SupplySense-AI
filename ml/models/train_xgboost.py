@@ -208,16 +208,12 @@ def train_and_evaluate_xgboost(
     os.replace(test_tmp, test_pred_path)
     logger.info(f"Saved test predictions to {test_pred_path}")
 
-    # 7. Save Serialized Model
-    os.makedirs(MODELS_DIR, exist_ok=True)
-    model_path = os.path.join(MODELS_DIR, 'xgboost_demand_model.json')
-    model.save_model(model_path)
-    logger.info(f"Saved trained XGBoost model to {model_path}")
-
-    exec_model_path = model_path
-    if output_dir:
-        exec_model_path = os.path.join(output_dir, 'xgboost_demand_model.json')
-        model.save_model(exec_model_path)
+    # 7. Save Serialized Model (isolate to output_dir when provided)
+    target_model_dir = output_dir if output_dir else MODELS_DIR
+    os.makedirs(target_model_dir, exist_ok=True)
+    exec_model_path = os.path.join(target_model_dir, 'xgboost_demand_model.json')
+    model.save_model(exec_model_path)
+    logger.info(f"Saved trained XGBoost model to {exec_model_path}")
 
     # 8. Save Metrics & Benchmark Comparison Atomically
     os.makedirs(target_results_dir, exist_ok=True)

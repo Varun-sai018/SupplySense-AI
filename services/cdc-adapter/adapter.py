@@ -28,10 +28,9 @@ logger = logging.getLogger(__name__)
 
 # Mapping from MySQL table names to SupplySense registered dataset names
 TABLE_TO_DATASET_MAP = {
-    "olist_orders": "Orders",
-    "olist_order_items": "Order Items",
-    "olist_products": "Products",
-    "olist_sellers": "Sellers",
+    "olist_orders": "Olist_Orders",
+    "olist_order_items": "Olist_Order_Items",
+    "olist_order_payments": "Olist_Payments",
 }
 
 # Debezium CDC operation codes
@@ -400,9 +399,8 @@ def run_cdc_adapter(
     if cdc_topics is None:
         cdc_topics = [
             "supplysense_cdc.supplysense.olist_orders",
-            "supplysense_cdc.supplysense.olist_products",
-            "supplysense_cdc.supplysense.olist_sellers",
             "supplysense_cdc.supplysense.olist_order_items",
+            "supplysense_cdc.supplysense.olist_order_payments",
         ]
 
     logger.info(f"Starting CDC Adapter... Subscribing to topics: {cdc_topics}")

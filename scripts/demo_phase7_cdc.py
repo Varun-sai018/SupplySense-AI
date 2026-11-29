@@ -111,16 +111,16 @@ def run_phase7_demo():
 
     # 2. Reset Dependency Configuration
     print("\n[Step 2] Initializing Pipeline Dependencies (Condition: ALL)...")
-    cur.execute("UPDATE dataset_metadata SET status = 'WAITING' WHERE dataset_name IN ('Orders', 'Products', 'Sellers')")
-    cur.execute("UPDATE pipeline_dependencies SET condition_type = 'ALL', required_count = NULL WHERE pipeline_name = 'Demand Forecast Pipeline'")
+    cur.execute("UPDATE dataset_metadata SET status = 'WAITING' WHERE dataset_name IN ('Olist_Orders', 'Olist_Order_Items', 'Olist_Payments')")
+    cur.execute("UPDATE pipeline_dependencies SET condition_type = 'ALL', required_count = NULL WHERE pipeline_name = 'Olist Core Forecast Pipeline'")
     conn.commit()
 
-    # 3. Simulate CDC Events for Orders, Products, Sellers
+    # 3. Simulate CDC Events for Olist_Orders, Olist_Order_Items, Olist_Payments
     print("\n" + "=" * 80)
     print("STEP 3: SIMULATING CDC EVENTS & ADAPTER NORMALIZATION")
     print("=" * 80)
 
-    # 3a. Orders CDC Event
+    # 3a. Olist_Orders CDC Event
     print("\n3a. Ingesting CDC event for 'olist_orders'...")
     orders_cdc = cdc_adapter.normalize_cdc_record({
         "before": None,
@@ -136,35 +136,35 @@ def run_phase7_demo():
     dec_1, reason_1 = dep_engine.process_event(cur.fetchone(), conn)
     print(f"    Dependency Decision: {dec_1} | Reason: {reason_1}")
 
-    # 3b. Products CDC Event
-    print("\n3b. Ingesting CDC event for 'olist_products'...")
-    products_cdc = cdc_adapter.normalize_cdc_record({
+    # 3b. Olist_Order_Items CDC Event
+    print("\n3b. Ingesting CDC event for 'olist_order_items'...")
+    items_cdc = cdc_adapter.normalize_cdc_record({
         "before": None,
-        "after": {"product_id": f"demo_prod_{int(time.time())}", "product_category_name": "cama_mesa_banho"},
-        "source": {"table": "olist_products", "db": "supplysense"},
+        "after": {"order_id": f"demo_ord_{int(time.time())}", "order_item_id": 1, "price": 99.9},
+        "source": {"table": "olist_order_items", "db": "supplysense"},
         "op": "c",
         "ts_ms": int(time.time() * 1000)
     })
-    res_products = cdc_adapter.process_cdc_event(products_cdc, connection=conn)
-    print(f"    CDC Event #{res_products['event_id']} (Dataset: {res_products['dataset_name']}, v{res_products['dataset_version']}) -> PUBLISHED")
+    res_items = cdc_adapter.process_cdc_event(items_cdc, connection=conn)
+    print(f"    CDC Event #{res_items['event_id']} (Dataset: {res_items['dataset_name']}, v{res_items['dataset_version']}) -> PUBLISHED")
 
-    cur.execute("SELECT * FROM dataset_events WHERE event_id = %s", (res_products["event_id"],))
+    cur.execute("SELECT * FROM dataset_events WHERE event_id = %s", (res_items["event_id"],))
     dec_2, reason_2 = dep_engine.process_event(cur.fetchone(), conn)
     print(f"    Dependency Decision: {dec_2} | Reason: {reason_2}")
 
-    # 3c. Sellers CDC Event -> TRIGGER
-    print("\n3c. Ingesting CDC event for 'olist_sellers' (Satisfies ALL -> TRIGGER)...")
-    sellers_cdc = cdc_adapter.normalize_cdc_record({
+    # 3c. Olist_Payments CDC Event -> TRIGGER
+    print("\n3c. Ingesting CDC event for 'olist_order_payments' (Satisfies ALL -> TRIGGER)...")
+    payments_cdc = cdc_adapter.normalize_cdc_record({
         "before": None,
-        "after": {"seller_id": f"demo_sell_{int(time.time())}", "seller_city": "sao paulo"},
-        "source": {"table": "olist_sellers", "db": "supplysense"},
+        "after": {"order_id": f"demo_ord_{int(time.time())}", "payment_type": "credit_card", "payment_value": 99.9},
+        "source": {"table": "olist_order_payments", "db": "supplysense"},
         "op": "c",
         "ts_ms": int(time.time() * 1000)
     })
-    res_sellers = cdc_adapter.process_cdc_event(sellers_cdc, connection=conn)
-    print(f"    CDC Event #{res_sellers['event_id']} (Dataset: {res_sellers['dataset_name']}, v{res_sellers['dataset_version']}) -> PUBLISHED")
+    res_payments = cdc_adapter.process_cdc_event(payments_cdc, connection=conn)
+    print(f"    CDC Event #{res_payments['event_id']} (Dataset: {res_payments['dataset_name']}, v{res_payments['dataset_version']}) -> PUBLISHED")
 
-    cur.execute("SELECT * FROM dataset_events WHERE event_id = %s", (res_sellers["event_id"],))
+    cur.execute("SELECT * FROM dataset_events WHERE event_id = %s", (res_payments["event_id"],))
     dec_3, reason_3 = dep_engine.process_event(cur.fetchone(), conn)
     print(f"    Dependency Decision: {dec_3} | Reason: {reason_3}")
 
@@ -172,7 +172,7 @@ def run_phase7_demo():
     print("\n" + "=" * 80)
     print("STEP 4: VERIFYING DOWNSTREAM PIPELINE EXECUTION LIFECYCLE")
     print("=" * 80)
-    exec_record = wait_for_pipeline_execution(res_sellers['event_id'], conn, timeout=300, poll_interval=2)
+    exec_record = wait_for_pipeline_execution(res_payments['event_id'], conn, timeout=300, poll_interval=2)
 
     print("\nExecution Lifecycle Details:")
     for k, v in exec_record.items():

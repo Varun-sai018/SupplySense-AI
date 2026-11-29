@@ -31,6 +31,17 @@ from .airflow_client import AirflowClient, AirflowClientError, build_dag_run_id
 
 logger = logging.getLogger(__name__)
 
+# Pipelines executed exclusively via internal Python handlers (no dedicated Airflow DAG)
+LOCAL_ONLY_PIPELINES = {
+    "Inventory Reorder Pipeline",
+    "Operational Demand Feature Pipeline",
+    "Operational Feature Pipeline",
+    "Operational Demand Forecast Pipeline",
+    "Operational Forecast Pipeline",
+    "Olist Regional Dispatch Pipeline",
+    "Olist Payment Settlement Pipeline",
+}
+
 
 def execute_pipeline(
     execution_id: int,
@@ -102,7 +113,16 @@ def execute_pipeline(
         except Exception:
             pass
 
-        # Step 2: Handle AIRFLOW Dispatch Mode
+        # Step 2: Handle AIRFLOW Dispatch Mode (skip for local-only handlers without a DAG)
+        if active_orchestrator == "AIRFLOW" and (
+            pipeline_name in LOCAL_ONLY_PIPELINES or str(pipeline_name).startswith("SIM-")
+        ):
+            logger.info(
+                f"No dedicated Airflow DAG configured for '{pipeline_name}'; "
+                "executing via LOCAL handler."
+            )
+            active_orchestrator = "LOCAL"
+
         if active_orchestrator == "AIRFLOW":
             logger.info(
                 f"Dispatching pipeline '{pipeline_name}' (Execution ID: {execution_id}) "

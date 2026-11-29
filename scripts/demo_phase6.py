@@ -13,6 +13,8 @@ import os
 import sys
 import importlib
 import json
+import uuid
+from datetime import datetime, timezone
 
 # Ensure repository root is on sys.path
 REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), '../'))
@@ -21,9 +23,42 @@ if REPO_ROOT not in sys.path:
 
 from common.database import get_connection
 
-event_gen = importlib.import_module('services.event-generator.main')
 dep_engine = importlib.import_module('services.dependency-engine.main')
 forecast_repo = importlib.import_module('services.pipeline-runner.forecast_repository')
+
+
+def _emit_dataset_event(cur, conn, dataset_name: str, rows_changed: int) -> None:
+    """Record a dataset update event directly in MySQL for demo execution."""
+    cur.execute(
+        "SELECT dataset_id, current_version, row_count FROM dataset_metadata WHERE dataset_name = %s FOR UPDATE",
+        (dataset_name,),
+    )
+    meta = cur.fetchone()
+    if not meta:
+        raise RuntimeError(f"Dataset '{dataset_name}' not found in dataset_metadata")
+    new_version = (meta["current_version"] or 0) + 1
+    new_rows = (meta["row_count"] or 0) + rows_changed
+    batch_id = f"DEMO-P6-{uuid.uuid4().hex[:8]}"
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    cur.execute(
+        """
+        INSERT INTO dataset_events (
+            dataset_id, dataset_name, event_type, event_time,
+            dataset_version, rows_changed, source_change_id,
+            batch_id, event_status
+        ) VALUES (%s, %s, 'DATASET_UPDATED', %s, %s, %s, %s, %s, 'NEW')
+        """,
+        (meta["dataset_id"], dataset_name, now_str, new_version, rows_changed, f"demo:{batch_id}", batch_id),
+    )
+    cur.execute(
+        """
+        UPDATE dataset_metadata
+        SET current_version = %s, row_count = %s, status = 'READY', last_updated_at = NOW()
+        WHERE dataset_id = %s
+        """,
+        (new_version, new_rows, meta["dataset_id"]),
+    )
+    conn.commit()
 
 
 def run_phase6_demo():
@@ -36,8 +71,8 @@ def run_phase6_demo():
 
     # 1. Reset dependency state for Olist datasets
     print("\n[Step 0] Initializing Dependency Configuration (Condition: ALL)...")
-    cur.execute("UPDATE dataset_metadata SET status = 'WAITING' WHERE dataset_name IN ('Orders', 'Products', 'Sellers')")
-    cur.execute("UPDATE pipeline_dependencies SET condition_type = 'ALL', required_count = NULL WHERE pipeline_name = 'Demand Forecast Pipeline'")
+    cur.execute("UPDATE dataset_metadata SET status = 'WAITING' WHERE dataset_name IN ('Olist_Orders', 'Olist_Order_Items', 'Olist_Payments')")
+    cur.execute("UPDATE pipeline_dependencies SET condition_type = 'ALL', required_count = NULL WHERE pipeline_name = 'Olist Core Forecast Pipeline'")
     conn.commit()
 
     # 2. Progressively generate events to satisfy all dependencies
@@ -45,23 +80,23 @@ def run_phase6_demo():
     print("STEP 1: GENERATING EVENTS & TRIGGERING PIPELINE")
     print("=" * 80)
 
-    print("1a. Updating 'Orders' dataset (1/3 READY)...")
-    event_gen.generate_event('Orders', 30)
-    cur.execute("SELECT * FROM dataset_events WHERE dataset_name = 'Orders' ORDER BY event_id DESC LIMIT 1")
+    print("1a. Updating 'Olist_Orders' dataset (1/3 READY)...")
+    _emit_dataset_event(cur, conn, 'Olist_Orders', 30)
+    cur.execute("SELECT * FROM dataset_events WHERE dataset_name = 'Olist_Orders' ORDER BY event_id DESC LIMIT 1")
     event_orders = cur.fetchone()
     decision_1, reason_1 = dep_engine.process_event(event_orders, conn)
     print(f"    Decision: {decision_1} | Reason: {reason_1}")
 
-    print("1b. Updating 'Products' dataset (2/3 READY)...")
-    event_gen.generate_event('Products', 15)
-    cur.execute("SELECT * FROM dataset_events WHERE dataset_name = 'Products' ORDER BY event_id DESC LIMIT 1")
+    print("1b. Updating 'Olist_Order_Items' dataset (2/3 READY)...")
+    _emit_dataset_event(cur, conn, 'Olist_Order_Items', 15)
+    cur.execute("SELECT * FROM dataset_events WHERE dataset_name = 'Olist_Order_Items' ORDER BY event_id DESC LIMIT 1")
     event_products = cur.fetchone()
     decision_2, reason_2 = dep_engine.process_event(event_products, conn)
     print(f"    Decision: {decision_2} | Reason: {reason_2}")
 
-    print("1c. Updating 'Sellers' dataset (3/3 READY -> TRIGGER)...")
-    event_gen.generate_event('Sellers', 10)
-    cur.execute("SELECT * FROM dataset_events WHERE dataset_name = 'Sellers' ORDER BY event_id DESC LIMIT 1")
+    print("1c. Updating 'Olist_Payments' dataset (3/3 READY -> TRIGGER)...")
+    _emit_dataset_event(cur, conn, 'Olist_Payments', 10)
+    cur.execute("SELECT * FROM dataset_events WHERE dataset_name = 'Olist_Payments' ORDER BY event_id DESC LIMIT 1")
     event_sellers = cur.fetchone()
     decision_3, reason_3 = dep_engine.process_event(event_sellers, conn)
     print(f"    Decision: {decision_3} | Reason: {reason_3}")

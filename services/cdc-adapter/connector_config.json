@@ -10,7 +10,7 @@
     "database.server.id": "184054",
     "topic.prefix": "supplysense_cdc",
     "database.include.list": "supplysense",
-    "table.include.list": "supplysense.olist_orders,supplysense.olist_products,supplysense.olist_sellers,supplysense.olist_order_items",
+    "table.include.list": "supplysense.olist_orders,supplysense.olist_order_items,supplysense.olist_order_payments",
     "schema.history.internal.kafka.bootstrap.servers": "kafka:29092",
     "schema.history.internal.kafka.topic": "schema-changes.supplysense",
     "snapshot.mode": "schema_only",
