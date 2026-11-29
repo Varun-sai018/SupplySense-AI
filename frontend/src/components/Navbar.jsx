@@ -1,5 +1,5 @@
 import React from 'react';
-import { Activity, RefreshCw, Radio, Database, Menu } from 'lucide-react';
+import { RefreshCw, Menu } from 'lucide-react';
 
 export default function Navbar({ 
   isHealthy, 
@@ -12,120 +12,91 @@ export default function Navbar({
   sseStatus
 }) {
   return (
-    <header className="sticky top-0 z-40 bg-slate-900/90 backdrop-blur-md border-b border-slate-800 px-4 lg:px-6 py-3 flex items-center justify-between">
-      {/* Brand & Subtitle */}
+    <header className="sticky top-0 z-40 h-14 bg-card border-b border-border px-4 lg:px-6 flex items-center justify-between">
       <div className="flex items-center gap-3">
         <button
           onClick={toggleSidebar}
-          className="lg:hidden p-2 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+          className="lg:hidden p-1.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
           aria-label="Toggle Navigation"
         >
           <Menu className="w-5 h-5" />
         </button>
 
         <div className="flex items-center gap-2.5">
-          <div className="h-9 w-9 rounded-xl bg-gradient-to-tr from-sky-600 to-indigo-600 flex items-center justify-center shadow-lg shadow-sky-500/20 text-white font-black text-lg">
+          <div className="h-7 w-7 rounded-md bg-primary text-primary-foreground flex items-center justify-center font-bold text-sm">
             S
           </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-base lg:text-lg font-bold text-white tracking-tight">
-                SupplySense AI
-              </h1>
-              <span className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-500/10 text-sky-400 border border-sky-500/20">
-                CAPSTONE
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400 hidden sm:block">
-              Event-Conditioned Data Pipeline Orchestrator
-            </p>
+          <div className="flex items-baseline gap-2.5">
+            <h1 className="text-sm font-semibold text-foreground tracking-tight">
+              SupplySense
+            </h1>
+            <span className="hidden sm:inline text-xs text-muted-foreground">
+              Pipeline Operations &amp; Forecasting
+            </span>
           </div>
         </div>
       </div>
 
-      {/* Right Controls: Health Badge & Auto Refresh */}
-      <div className="flex items-center gap-3">
-        {/* SSE Stream Status Badge */}
+      <div className="flex items-center gap-2.5">
         {sseStatus && (
           <div
-            className={`hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
-              sseStatus === 'CONNECTED' || sseStatus === 'LIVE'
-                ? 'bg-sky-500/10 text-sky-400 border-sky-500/20'
-                : sseStatus === 'CONNECTING'
-                ? 'bg-sky-500/10 text-sky-300 border-sky-500/20'
-                : sseStatus === 'RECONNECTING'
-                ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
-                : 'bg-rose-500/10 text-rose-400 border-rose-500/20'
-            }`}
-            title={
-              sseStatus === 'CONNECTED' || sseStatus === 'LIVE'
-                ? 'SSE Connected: Real-time event stream active'
-                : sseStatus === 'CONNECTING'
-                ? 'SSE Connecting: Establishing stream connection...'
-                : sseStatus === 'RECONNECTING'
-                ? 'SSE Reconnecting: Stream lost, retrying with exponential backoff...'
-                : 'SSE Offline: Real-time stream disconnected, polling fallback active'
-            }
+            className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium bg-muted text-muted-foreground border border-border"
+            title="Event stream connection state"
           >
             <span
-              className={`w-2 h-2 rounded-full ${
-                sseStatus === 'CONNECTED' || sseStatus === 'LIVE'
-                  ? 'bg-sky-400 animate-pulse'
-                  : sseStatus === 'CONNECTING'
-                  ? 'bg-sky-300 animate-pulse'
-                  : sseStatus === 'RECONNECTING'
-                  ? 'bg-amber-400 animate-ping'
-                  : 'bg-rose-500'
+              className={`w-1.5 h-1.5 rounded-full ${
+              sseStatus === 'CONNECTED' || sseStatus === 'LIVE'
+                ? 'bg-emerald-600'
+                : sseStatus === 'CONNECTING'
+                ? 'bg-primary'
+                : sseStatus === 'RECONNECTING'
+                ? 'bg-amber-500'
+                : 'bg-muted-foreground'
               }`}
             />
-            <span>SSE {sseStatus}</span>
+            <span className="font-mono text-[11px]">Stream: {sseStatus.toLowerCase()}</span>
           </div>
         )}
 
-        {/* Backend Health Badge */}
         <div 
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
+          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border ${
             isHealthy 
-              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' 
-              : 'bg-rose-500/10 text-rose-400 border-rose-500/20'
+              ? 'bg-emerald-50 text-emerald-700 border-emerald-200' 
+              : 'bg-amber-50 text-amber-800 border-amber-200'
           }`}
-          title={isHealthy ? 'FastAPI & MySQL Connected' : 'FastAPI or MySQL Unreachable'}
+          title={isHealthy ? 'API & database connected' : 'Backend unreachable — live telemetry paused until API reconnects'}
         >
-          <span className={`w-2 h-2 rounded-full ${isHealthy ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'}`} />
-          <span className="hidden md:inline">{isHealthy ? 'System Healthy' : 'Backend Offline'}</span>
-          <span className="md:hidden">{isHealthy ? 'Healthy' : 'Offline'}</span>
+          <span className={`w-1.5 h-1.5 rounded-full ${isHealthy ? 'bg-emerald-600' : 'bg-amber-500'}`} />
+          <span className="hidden sm:inline">{isHealthy ? 'API Connected' : 'Backend Offline'}</span>
         </div>
 
-
-        {/* Live Auto-Refresh Controller */}
-        <div className="flex items-center gap-2 bg-slate-800/80 border border-slate-700/80 rounded-xl px-2.5 py-1">
+        <div className="flex items-center gap-1.5 bg-muted/60 border border-border rounded-md px-2 py-1">
           <button
             onClick={toggleAutoRefresh}
-            className={`flex items-center gap-1.5 text-xs font-semibold px-2 py-0.5 rounded-md transition-all ${
+            className={`text-xs font-medium px-2 py-0.5 rounded transition-colors cursor-pointer ${
               autoRefresh 
-                ? 'bg-sky-500/20 text-sky-400 border border-sky-500/30' 
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-card text-foreground shadow-xs border border-border' 
+                : 'text-muted-foreground hover:text-foreground'
             }`}
-            title="Toggle 5-second automatic telemetry polling"
+            title="Toggle automatic telemetry refresh"
           >
-            <Radio className={`w-3.5 h-3.5 ${autoRefresh ? 'text-sky-400 animate-pulse' : 'text-slate-500'}`} />
-            <span>LIVE</span>
-            <span className="text-[10px] uppercase opacity-75">({autoRefresh ? 'ON' : 'OFF'})</span>
+            Auto {autoRefresh ? 'On' : 'Off'}
           </button>
 
           {lastUpdated && (
-            <span className="text-[11px] text-slate-400 font-mono hidden xl:inline">
-              Updated: {lastUpdated}
+            <span className="text-[11px] text-muted-foreground font-mono hidden xl:inline px-1">
+              {lastUpdated}
             </span>
           )}
 
           <button
             onClick={onManualRefresh}
             disabled={refreshing}
-            className={`p-1 text-slate-400 hover:text-white hover:bg-slate-700 rounded-md transition-all ${
-              refreshing ? 'animate-spin text-sky-400' : ''
+            className={`p-1 text-muted-foreground hover:text-foreground hover:bg-card rounded transition-colors cursor-pointer ${
+              refreshing ? 'animate-spin text-primary' : ''
             }`}
             title="Refresh now"
+            aria-label="Refresh telemetry"
           >
             <RefreshCw className="w-3.5 h-3.5" />
           </button>

@@ -63,16 +63,16 @@ function elapsed(started) {
 }
 
 const SCENARIO_COLOR = {
-  S1_ALL:        'text-sky-400 bg-sky-500/10 border-sky-500/25',
-  S2_ANY:        'text-emerald-400 bg-emerald-500/10 border-emerald-500/25',
-  S3_QUORUM:     'text-purple-400 bg-purple-500/10 border-purple-500/25',
-  S4_AST:        'text-amber-400 bg-amber-500/10 border-amber-500/25',
-  S5_CONTINUOUS: 'text-indigo-400 bg-indigo-500/10 border-indigo-500/25',
+  S1_ALL:        'text-primary bg-sky-500/10 border-sky-500/25',
+  S2_ANY:        'text-emerald-700 bg-emerald-500/10 border-emerald-500/25',
+  S3_QUORUM:     'text-violet-700 bg-purple-500/10 border-purple-500/25',
+  S4_AST:        'text-amber-700 bg-amber-500/10 border-amber-500/25',
+  S5_CONTINUOUS: 'text-primary bg-indigo-500/10 border-indigo-500/25',
 };
 
 function ScenarioBadge({ scenarioId }) {
-  if (!scenarioId) return <span className="text-slate-500 text-xs">—</span>;
-  const cls = SCENARIO_COLOR[scenarioId] || 'text-slate-400 bg-slate-700/50 border-slate-600';
+  if (!scenarioId) return <span className="text-muted-foreground text-xs">—</span>;
+  const cls = SCENARIO_COLOR[scenarioId] || 'text-muted-foreground bg-muted border-border';
   return (
     <span className={`inline-flex items-center px-2 py-0.5 rounded-full border text-[10px] font-mono font-semibold ${cls}`}>
       {scenarioId}
@@ -84,11 +84,11 @@ function ScenarioBadge({ scenarioId }) {
 
 function Section({ icon: Icon, title, children, badge, action }) {
   return (
-    <div className="rounded-xl border border-slate-700/60 bg-slate-800/40 overflow-hidden">
-      <div className="flex items-center gap-2.5 px-5 py-3.5 border-b border-slate-700/40 bg-slate-800/60">
-        <Icon className="w-4 h-4 text-sky-400 flex-shrink-0" />
-        <h3 className="text-sm font-semibold text-slate-200">{title}</h3>
-        {badge && <span className="ml-auto text-xs font-mono text-slate-400">{badge}</span>}
+    <div className="rounded-xl border border-border bg-card overflow-hidden">
+      <div className="flex items-center gap-2.5 px-5 py-3.5 border-b border-border bg-card">
+        <Icon className="w-4 h-4 text-primary flex-shrink-0" />
+        <h3 className="text-sm font-semibold text-foreground">{title}</h3>
+        {badge && <span className="ml-auto text-xs font-mono text-muted-foreground">{badge}</span>}
         {action && <div className="ml-auto">{action}</div>}
       </div>
       <div className="p-5">{children}</div>
@@ -100,9 +100,9 @@ function Section({ icon: Icon, title, children, badge, action }) {
 
 function StatRow({ label, value, mono }) {
   return (
-    <div className="flex items-center justify-between py-1.5 border-b border-slate-700/30 last:border-0">
-      <span className="text-xs text-slate-400">{label}</span>
-      <span className={`text-xs font-medium text-slate-200 ${mono ? 'font-mono' : ''}`}>{value ?? '—'}</span>
+    <div className="flex items-center justify-between py-1.5 border-b border-border last:border-0">
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <span className={`text-xs font-medium text-foreground ${mono ? 'font-mono' : ''}`}>{value ?? '—'}</span>
     </div>
   );
 }
@@ -128,7 +128,7 @@ function LiveOverview({ status }) {
           status?.active_scenario_id ? (
             <ScenarioBadge scenarioId={status.active_scenario_id} />
           ) : (
-            <span className="text-slate-500 font-mono text-xs">NONE</span>
+            <span className="text-muted-foreground font-mono text-xs">NONE</span>
           )
         }
       />
@@ -139,12 +139,12 @@ function LiveOverview({ status }) {
       <StatRow label="Elapsed" value={status?.started_at ? elapsed(status.started_at) : '—'} />
       {status?.simulation_id && (
         <div className="pt-2">
-          <div className="text-[10px] text-slate-500 mb-0.5">Simulation ID</div>
-          <div className="text-[10px] font-mono text-slate-400 break-all">{status.simulation_id}</div>
+          <div className="text-[10px] text-muted-foreground mb-0.5">Simulation ID</div>
+          <div className="text-[10px] font-mono text-muted-foreground break-all">{status.simulation_id}</div>
         </div>
       )}
       {status?.error_message && (
-        <div className="mt-3 flex items-start gap-2 px-3 py-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+        <div className="mt-3 flex items-start gap-2 px-3 py-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-destructive">
           <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
           <span className="font-mono break-all">{status.error_message}</span>
         </div>
@@ -197,19 +197,19 @@ function ScenarioArchitectureGuide() {
   ];
 
   return (
-    <div className="rounded-xl border border-slate-700/60 bg-slate-800/40 overflow-hidden">
+    <div className="rounded-xl border border-border bg-card overflow-hidden">
       <button
         onClick={() => setExpanded(!expanded)}
-        className="w-full flex items-center justify-between px-5 py-3.5 bg-slate-800/60 border-b border-slate-700/40 text-left hover:bg-slate-800/80 transition-colors cursor-pointer"
+        className="w-full flex items-center justify-between px-5 py-3.5 bg-card border-b border-border text-left hover:bg-card transition-colors cursor-pointer"
       >
         <div className="flex items-center gap-2.5">
-          <BookOpen className="w-4 h-4 text-sky-400 flex-shrink-0" />
-          <h3 className="text-sm font-semibold text-white">Scenario Architecture Guide (S1–S5)</h3>
-          <span className="text-[11px] px-2 py-0.5 rounded-full bg-slate-700/50 text-slate-300 font-mono">
+          <BookOpen className="w-4 h-4 text-primary flex-shrink-0" />
+          <h3 className="text-sm font-semibold text-foreground">Scenario Architecture Guide (S1–S5)</h3>
+          <span className="text-[11px] px-2 py-0.5 rounded-full bg-muted text-foreground/85 font-mono">
             5 Scenarios
           </span>
         </div>
-        <div className="flex items-center gap-2 text-xs text-slate-400">
+        <div className="flex items-center gap-2 text-xs text-muted-foreground">
           <span>{expanded ? 'Collapse Guide' : 'Expand Guide'}</span>
           <ChevronRight className={`w-4 h-4 transition-transform ${expanded ? 'rotate-90' : ''}`} />
         </div>
@@ -218,17 +218,17 @@ function ScenarioArchitectureGuide() {
       {expanded && (
         <div className="p-5 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {scenarios.map((s) => (
-            <div key={s.id} className="p-3.5 rounded-xl bg-slate-900/60 border border-slate-700/60 space-y-2">
+            <div key={s.id} className="p-3.5 rounded-xl bg-card border border-border space-y-2">
               <div className="flex items-center justify-between">
                 <ScenarioBadge scenarioId={s.id} />
-                <span className="text-[10px] font-mono font-bold text-slate-400 px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700">
+                <span className="text-[10px] font-mono font-bold text-muted-foreground px-1.5 py-0.5 rounded bg-card border border-border">
                   {s.type}
                 </span>
               </div>
-              <h4 className="text-xs font-bold text-white">{s.name}</h4>
-              <p className="text-[11px] text-slate-400 leading-relaxed">{s.desc}</p>
-              <div className="pt-1.5 border-t border-slate-800 text-[10px] font-mono text-slate-300 truncate" title={s.rule}>
-                <span className="text-slate-500">Condition: </span>{s.rule}
+              <h4 className="text-xs font-bold text-foreground">{s.name}</h4>
+              <p className="text-[11px] text-muted-foreground leading-relaxed">{s.desc}</p>
+              <div className="pt-1.5 border-t border-border text-[10px] font-mono text-foreground/85 truncate" title={s.rule}>
+                <span className="text-muted-foreground">Condition: </span>{s.rule}
               </div>
             </div>
           ))}
@@ -240,7 +240,7 @@ function ScenarioArchitectureGuide() {
 
 // ─── Step Progress Indicator ──────────────────────────────────────────────────
 
-// ─── End-to-End Simulation Runner (Phase F3) ──────────────────────────────────
+// ─── End-to-End Simulation Runner ────────────────────────────────────────────
 
 function E2ESimulationPanel({ onRunComplete }) {
   const [batchSize, setBatchSize] = useState(200);
@@ -278,20 +278,20 @@ function E2ESimulationPanel({ onRunComplete }) {
   };
 
   return (
-    <div className="rounded-xl border border-sky-500/30 bg-gradient-to-br from-slate-900/90 via-slate-800/60 to-sky-950/20 overflow-hidden shadow-lg">
-      <div className="flex items-center justify-between px-5 py-4 border-b border-sky-500/20 bg-slate-800/80">
+    <div className="rounded-xl border border-border bg-card overflow-hidden">
+      <div className="flex items-center justify-between px-5 py-4 border-b border-sky-500/20 bg-card">
         <div className="flex items-center gap-3">
           <div className="p-2 rounded-xl bg-sky-500/15 border border-sky-500/30">
-            <Sparkles className="w-5 h-5 text-sky-400 animate-pulse" />
+            <Sparkles className="w-5 h-5 text-primary animate-pulse" />
           </div>
           <div>
-            <h2 className="text-sm font-bold text-white tracking-wide flex items-center gap-2">
+            <h2 className="text-sm font-bold text-foreground tracking-wide flex items-center gap-2">
               End-to-End Data Simulation & Execution Engine
-              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 border border-emerald-500/30">
                 LIVE PIPELINES
               </span>
             </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <p className="text-xs text-muted-foreground mt-0.5">
               Simulate synthetic supply-chain data → Evaluate dependencies → Trigger XGBoost Forecast & Inventory Reorder
             </p>
           </div>
@@ -300,9 +300,9 @@ function E2ESimulationPanel({ onRunComplete }) {
 
       <div className="p-5 space-y-5">
         {/* Controls row */}
-        <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl bg-slate-900/60 border border-slate-700/60">
+        <div className="flex flex-wrap items-center justify-between gap-4 p-4 rounded-xl bg-card border border-border">
           <div className="space-y-1.5">
-            <div className="text-xs font-semibold text-slate-300">Synthetic Orders Volume</div>
+            <div className="text-xs font-semibold text-foreground/85">Synthetic Orders Volume</div>
             <div className="flex items-center gap-2">
               {[
                 { val: 100, label: '100 Orders (Quick)' },
@@ -317,7 +317,7 @@ function E2ESimulationPanel({ onRunComplete }) {
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-all cursor-pointer ${
                     batchSize === opt.val
                       ? 'bg-sky-500 text-white font-semibold shadow-md shadow-sky-500/20'
-                      : 'bg-slate-800 text-slate-400 hover:text-white border border-slate-700'
+                      : 'bg-card text-muted-foreground hover:text-foreground border border-border'
                   }`}
                 >
                   {opt.label}
@@ -332,13 +332,13 @@ function E2ESimulationPanel({ onRunComplete }) {
             onClick={handleExecute}
             className={`flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-xs tracking-wide transition-all shadow-lg cursor-pointer ${
               running
-                ? 'bg-slate-700 text-slate-400 cursor-not-allowed'
-                : 'bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white shadow-sky-500/25 active:scale-98'
+                ? 'bg-muted text-muted-foreground cursor-not-allowed'
+                : 'bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-foreground shadow-sky-500/25 active:scale-98'
             }`}
           >
             {running ? (
               <>
-                <RefreshCw className="w-4 h-4 animate-spin text-sky-300" />
+                <RefreshCw className="w-4 h-4 animate-spin text-primary" />
                 <span>Simulating & Executing Pipelines…</span>
               </>
             ) : (
@@ -351,54 +351,54 @@ function E2ESimulationPanel({ onRunComplete }) {
         </div>
 
         {error && (
-          <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-rose-400 flex-shrink-0" />
+          <div className="p-3.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-destructive text-xs flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 text-destructive flex-shrink-0" />
             <span>{error}</span>
           </div>
         )}
 
         {/* Live Result Card */}
         {result && (
-          <div className="p-4 rounded-xl bg-sky-950/30 border border-sky-500/30 space-y-3">
+          <div className="p-4 rounded-xl bg-sky-50 border border-sky-500/30 space-y-3">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-sky-300 flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+              <span className="text-xs font-bold text-primary flex items-center gap-1.5">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700" />
                 Simulation Run Completed Successfully ({result.simulation_run_id})
               </span>
-              <span className="text-[10px] font-mono text-slate-400">
+              <span className="text-[10px] font-mono text-muted-foreground">
                 Trigger: {result.forecast_decision} / {result.reorder_decision}
               </span>
             </div>
 
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-              <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-700/50">
-                <div className="text-[10px] text-slate-400 uppercase font-semibold">Orders Generated</div>
-                <div className="text-lg font-bold font-mono text-white mt-0.5">{result.orders_generated}</div>
-                <div className="text-[10px] text-slate-500">sim_orders table</div>
+              <div className="p-3 rounded-lg bg-card border border-border">
+                <div className="text-[10px] text-muted-foreground uppercase font-semibold">Orders Generated</div>
+                <div className="text-lg font-bold font-mono text-foreground mt-0.5">{result.orders_generated}</div>
+                <div className="text-[10px] text-muted-foreground">sim_orders table</div>
               </div>
-              <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-700/50">
-                <div className="text-[10px] text-slate-400 uppercase font-semibold">Low-Stock Alerts</div>
-                <div className="text-lg font-bold font-mono text-amber-400 mt-0.5">{result.low_stock_count} / {result.sku_count}</div>
-                <div className="text-[10px] text-slate-500">sim_inventory_snapshots</div>
+              <div className="p-3 rounded-lg bg-card border border-border">
+                <div className="text-[10px] text-muted-foreground uppercase font-semibold">Low-Stock Alerts</div>
+                <div className="text-lg font-bold font-mono text-amber-700 mt-0.5">{result.low_stock_count} / {result.sku_count}</div>
+                <div className="text-[10px] text-muted-foreground">sim_inventory_snapshots</div>
               </div>
-              <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-700/50">
-                <div className="text-[10px] text-slate-400 uppercase font-semibold">Forecast Predictions</div>
-                <div className="text-lg font-bold font-mono text-sky-400 mt-0.5">{result.forecast_count}</div>
-                <div className="text-[10px] text-slate-500">XGBoost inference</div>
+              <div className="p-3 rounded-lg bg-card border border-border">
+                <div className="text-[10px] text-muted-foreground uppercase font-semibold">Forecast Predictions</div>
+                <div className="text-lg font-bold font-mono text-primary mt-0.5">{result.forecast_count}</div>
+                <div className="text-[10px] text-muted-foreground">XGBoost inference</div>
               </div>
-              <div className="p-3 rounded-lg bg-slate-900/60 border border-slate-700/50">
-                <div className="text-[10px] text-slate-400 uppercase font-semibold">Replenishments</div>
-                <div className="text-lg font-bold font-mono text-emerald-400 mt-0.5">{result.replenishment_count}</div>
-                <div className="text-[10px] text-slate-500">sim_replenishment_orders</div>
+              <div className="p-3 rounded-lg bg-card border border-border">
+                <div className="text-[10px] text-muted-foreground uppercase font-semibold">Replenishments</div>
+                <div className="text-lg font-bold font-mono text-emerald-700 mt-0.5">{result.replenishment_count}</div>
+                <div className="text-[10px] text-muted-foreground">sim_replenishment_orders</div>
               </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 pt-2 text-xs">
-              <span className="text-slate-400">Reflected in Dashboard:</span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-medium">
+              <span className="text-muted-foreground">Reflected in Dashboard:</span>
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-700 border border-emerald-500/20 font-medium">
                 <TrendingUp className="w-3.5 h-3.5" /> Forecasts Tab updated
               </span>
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-medium">
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500/10 text-emerald-700 border border-emerald-500/20 font-medium">
                 <Truck className="w-3.5 h-3.5" /> Inventory & Replenishments updated
               </span>
             </div>
@@ -408,11 +408,11 @@ function E2ESimulationPanel({ onRunComplete }) {
         {/* History Table */}
         {history.length > 0 && (
           <div className="space-y-2">
-            <div className="text-xs font-semibold text-slate-400">Recent Simulation Runs</div>
+            <div className="text-xs font-semibold text-muted-foreground">Recent Simulation Runs</div>
             <div className="overflow-x-auto">
               <table className="w-full text-xs">
                 <thead>
-                  <tr className="border-b border-slate-700/50 text-slate-400">
+                  <tr className="border-b border-border text-muted-foreground">
                     <th className="text-left py-1.5 px-3">Run ID</th>
                     <th className="text-left py-1.5 px-3">Orders</th>
                     <th className="text-left py-1.5 px-3">Low-Stock</th>
@@ -424,18 +424,18 @@ function E2ESimulationPanel({ onRunComplete }) {
                 </thead>
                 <tbody>
                   {history.map((h) => (
-                    <tr key={h.simulation_run_id} className="border-b border-slate-800 hover:bg-slate-800/40 font-mono">
-                      <td className="py-2 px-3 text-sky-400">{h.simulation_run_id}</td>
-                      <td className="py-2 px-3 text-slate-300">{h.orders_generated}</td>
-                      <td className="py-2 px-3 text-amber-400">{h.low_stock_count}</td>
-                      <td className="py-2 px-3 text-sky-300">{h.forecast_count}</td>
-                      <td className="py-2 px-3 text-emerald-400">{h.replenishment_count}</td>
+                    <tr key={h.simulation_run_id} className="border-b border-border hover:bg-card font-mono">
+                      <td className="py-2 px-3 text-primary">{h.simulation_run_id}</td>
+                      <td className="py-2 px-3 text-foreground/85">{h.orders_generated}</td>
+                      <td className="py-2 px-3 text-amber-700">{h.low_stock_count}</td>
+                      <td className="py-2 px-3 text-primary">{h.forecast_count}</td>
+                      <td className="py-2 px-3 text-emerald-700">{h.replenishment_count}</td>
                       <td className="py-2 px-3">
-                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/10 text-emerald-700 border border-emerald-500/20">
                           {h.status}
                         </span>
                       </td>
-                      <td className="py-2 px-3 text-slate-500">{fmtDateTime(h.created_at)}</td>
+                      <td className="py-2 px-3 text-muted-foreground">{fmtDateTime(h.created_at)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -462,19 +462,19 @@ function StepProgress({ stepEvent }) {
   return (
     <div className="px-5 py-3 bg-sky-500/5 border-b border-sky-500/15 space-y-1.5">
       <div className="flex items-center justify-between text-xs">
-        <span className="text-sky-300 font-medium flex items-center gap-1.5">
+        <span className="text-primary font-medium flex items-center gap-1.5">
           <Activity className="w-3 h-3 animate-pulse" />
           Step {current} / {total} — {d.dataset_name ?? '—'}
         </span>
         <ScenarioBadge scenarioId={d.scenario_id} />
       </div>
-      <div className="h-1 bg-slate-700 rounded-full overflow-hidden">
+      <div className="h-1 bg-muted rounded-full overflow-hidden">
         <div
           className="h-full bg-sky-500 rounded-full transition-all duration-500"
           style={{ width: `${pct}%` }}
         />
       </div>
-      <div className="flex justify-between text-[10px] text-slate-500">
+      <div className="flex justify-between text-[10px] text-muted-foreground">
         <span>Expected: <span className="font-mono">{d.expected_decision ?? '—'}</span></span>
         <span>{d.emitted_count ?? 0} events total</span>
       </div>
@@ -489,56 +489,48 @@ function DatasetGrid({ datasets, loading }) {
   if (!datasets.length) return (
     <EmptyState
       icon={Database}
-      title="No simulated datasets"
-      description="Simulated datasets are seeded during Phase 1. Run seed_sim_deps to initialise them."
+      title="No virtual simulation feeds active"
+      description="Use the Olist Order Replay or End-to-End Simulator above to trigger isolated simulation runs."
     />
   );
 
-  // Group by pipeline from name prefix
+  // Group active simulation feeds cleanly by pipeline prefix when present
   const rows = datasets.map((d) => ({
     ...d,
-    pipeline: d.dataset_name.startsWith('SIM_Regional')
-      ? 'SIM-QUORUM-Pipeline'
-      : d.dataset_name.startsWith('SIM_Raw') || d.dataset_name.startsWith('SIM_Catalog') || d.dataset_name.startsWith('SIM_Pricing')
-        ? 'SIM-ALL-Pipeline'
-        : d.dataset_name.startsWith('SIM_Primary') || d.dataset_name.startsWith('SIM_Backup')
-          ? 'SIM-ANY-Pipeline'
-          : d.dataset_name.startsWith('SIM_Inventory') || d.dataset_name.startsWith('SIM_Supplier')
-            ? 'SIM-AST-Pipeline'
-            : '—',
+    pipeline: d.pipeline_name || 'Isolated Simulation Feed',
   }));
 
   return (
     <div className="space-y-2">
-      <div className="flex items-center justify-between px-1 text-[11px] text-slate-400">
+      <div className="flex items-center justify-between px-1 text-[11px] text-muted-foreground">
         <span className="flex items-center gap-1.5">
           <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
           Virtual Simulation Feeds — 0 physical table rows (In-memory dependency evaluation)
         </span>
-        <span className="font-mono text-slate-500">{rows.length} Feeds Registered</span>
+        <span className="font-mono text-muted-foreground">{rows.length} Feeds Registered</span>
       </div>
       <div className="overflow-x-auto">
         <table className="w-full text-xs">
           <thead>
-            <tr className="border-b border-slate-700/50">
+            <tr className="border-b border-border">
               {['Dataset Feed', 'Provenance', 'Status', 'Version', 'Pipeline', 'Last Updated'].map((h) => (
-                <th key={h} className="text-left py-2 px-3 text-slate-400 font-medium whitespace-nowrap">{h}</th>
+                <th key={h} className="text-left py-2 px-3 text-muted-foreground font-medium whitespace-nowrap">{h}</th>
               ))}
             </tr>
           </thead>
           <tbody>
             {rows.map((d) => (
-              <tr key={d.dataset_id} className="border-b border-slate-700/20 hover:bg-slate-700/10 transition-colors">
-                <td className="py-2.5 px-3 font-mono text-slate-200 whitespace-nowrap">{d.dataset_name}</td>
+              <tr key={d.dataset_id} className="border-b border-border hover:bg-muted transition-colors">
+                <td className="py-2.5 px-3 font-mono text-foreground whitespace-nowrap">{d.dataset_name}</td>
                 <td className="py-2.5 px-3">
-                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                  <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wide bg-amber-500/10 text-amber-700 border border-amber-500/20">
                     SIMULATED
                   </span>
                 </td>
                 <td className="py-2.5 px-3"><StatusBadge status={d.status} size="sm" /></td>
-                <td className="py-2.5 px-3 font-mono text-slate-400">v{d.current_version ?? 1}</td>
-                <td className="py-2.5 px-3 text-slate-400">{d.pipeline}</td>
-                <td className="py-2.5 px-3 font-mono text-slate-500">{fmtDateTime(d.last_updated_at)}</td>
+                <td className="py-2.5 px-3 font-mono text-muted-foreground">v{d.current_version ?? 1}</td>
+                <td className="py-2.5 px-3 text-muted-foreground">{d.pipeline}</td>
+                <td className="py-2.5 px-3 font-mono text-muted-foreground">{fmtDateTime(d.last_updated_at)}</td>
               </tr>
             ))}
           </tbody>
@@ -594,15 +586,15 @@ function DecisionTimeline({ decisions, loading, liveDecisions }) {
     <div className="space-y-3">
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-2">
-        <div className="flex items-center gap-1 rounded-lg border border-slate-700/60 bg-slate-900/40 p-0.5 text-xs">
+        <div className="flex items-center gap-1 rounded-lg border border-border bg-card p-0.5 text-xs">
           {DECISION_FILTERS.map((f) => (
             <button
               key={f}
               onClick={() => setFilter(f)}
               className={`px-2.5 py-1 rounded-md font-medium transition-all cursor-pointer ${
                 filter === f
-                  ? 'bg-sky-500/20 text-sky-400 font-semibold'
-                  : 'text-slate-400 hover:text-slate-200'
+                  ? 'bg-sky-500/20 text-primary font-semibold'
+                  : 'text-muted-foreground hover:text-foreground'
               }`}
             >
               {f}
@@ -613,7 +605,7 @@ function DecisionTimeline({ decisions, loading, liveDecisions }) {
         <select
           value={scenarioFilter}
           onChange={(e) => setScenarioFilter(e.target.value)}
-          className="rounded-lg border border-slate-700/60 bg-slate-900/60 px-2.5 py-1 text-xs text-slate-300 font-mono focus:outline-none cursor-pointer"
+          className="rounded-lg border border-border bg-card px-2.5 py-1 text-xs text-foreground/85 font-mono focus:outline-none cursor-pointer"
         >
           <option value="ALL">All Scenarios</option>
           {['S1_ALL', 'S2_ANY', 'S3_QUORUM', 'S4_AST', 'S5_CONTINUOUS'].map((s) => (
@@ -621,7 +613,7 @@ function DecisionTimeline({ decisions, loading, liveDecisions }) {
           ))}
         </select>
 
-        <span className="ml-auto text-[11px] text-slate-500 font-mono">
+        <span className="ml-auto text-[11px] text-muted-foreground font-mono">
           {filtered.length} of {merged.length}
         </span>
       </div>
@@ -641,32 +633,32 @@ function DecisionTimeline({ decisions, loading, liveDecisions }) {
           return (
             <div
               key={d.decision_id || `live-${i}`}
-              className="flex items-center justify-between gap-3 p-3 rounded-lg bg-slate-900/40 border border-slate-700/30 hover:border-slate-700/60 transition-colors text-xs"
+              className="flex items-center justify-between gap-3 p-3 rounded-lg bg-card border border-border hover:border-border transition-colors text-xs"
             >
               <div className="flex-1 min-w-0 space-y-0.5">
                 <div className="flex items-center gap-2 flex-wrap">
                   <StatusBadge status={dec} size="sm" />
-                  <span className="text-[10px] font-mono text-slate-300">{pipeline}</span>
+                  <span className="text-[10px] font-mono text-foreground/85">{pipeline}</span>
                   {scenario && <ScenarioBadge scenarioId={scenario} />}
                   {stepIdx != null && (
-                    <span className="text-[10px] text-slate-500">step {Number(stepIdx) + 1}</span>
+                    <span className="text-[10px] text-muted-foreground">step {Number(stepIdx) + 1}</span>
                   )}
                   {isLive && (
-                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/20 text-sky-400 border border-sky-500/30 font-semibold">
+                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-sky-500/20 text-primary border border-sky-500/30 font-semibold">
                       LIVE
                     </span>
                   )}
                 </div>
-                <div className="text-[10px] text-slate-400 font-mono truncate" title={dataset}>
+                <div className="text-[10px] text-muted-foreground font-mono truncate" title={dataset}>
                   Dataset: {dataset}
                 </div>
                 {reason !== '—' && (
-                  <div className="text-[10px] text-slate-500 truncate" title={reason}>
+                  <div className="text-[10px] text-muted-foreground truncate" title={reason}>
                     {reason}
                   </div>
                 )}
               </div>
-              <span className="text-[10px] text-slate-500 font-mono flex-shrink-0">{fmt(ts)}</span>
+              <span className="text-[10px] text-muted-foreground font-mono flex-shrink-0">{fmt(ts)}</span>
             </div>
           );
         })}
@@ -690,10 +682,10 @@ function ExecutionHistory({ executions, loading }) {
   return (
     <div className="space-y-3">
       {/* Simulation Transparency Disclaimer */}
-      <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex items-start gap-3">
-        <AlertTriangle className="w-4 h-4 text-amber-400 flex-shrink-0 mt-0.5" />
+      <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 text-xs flex items-start gap-3">
+        <AlertTriangle className="w-4 h-4 text-amber-700 flex-shrink-0 mt-0.5" />
         <div className="leading-relaxed">
-          <span className="font-bold text-amber-300 uppercase tracking-wide mr-1.5">Simulation Boundary Notice:</span>
+          <span className="font-bold text-amber-700 uppercase tracking-wide mr-1.5">Simulation Boundary Notice:</span>
           Simulated executions evaluate event-conditioned dependency rules in a synthetic environment. They do not execute actual Airflow DAGs, ML model training, or XGBoost inference pipelines.
         </div>
       </div>
@@ -701,9 +693,9 @@ function ExecutionHistory({ executions, loading }) {
       <div className="overflow-x-auto">
         <table className="w-full text-xs">
           <thead>
-            <tr className="border-b border-slate-700/50">
+            <tr className="border-b border-border">
               {['ID', 'Scope', 'Pipeline', 'Status', 'Simulation ID', 'Started', 'Duration', 'Output'].map((h) => (
-                <th key={h} className="text-left py-2 px-3 text-slate-400 font-medium whitespace-nowrap">{h}</th>
+                <th key={h} className="text-left py-2 px-3 text-muted-foreground font-medium whitespace-nowrap">{h}</th>
               ))}
             </tr>
           </thead>
@@ -715,26 +707,26 @@ function ExecutionHistory({ executions, loading }) {
                   ? elapsed(e.started_at)
                   : '—';
               return (
-                <tr key={e.execution_id} className="border-b border-slate-700/20 hover:bg-slate-700/10 transition-colors">
-                  <td className="py-2.5 px-3 font-mono text-slate-400">#{e.execution_id}</td>
+                <tr key={e.execution_id} className="border-b border-border hover:bg-muted transition-colors">
+                  <td className="py-2.5 px-3 font-mono text-muted-foreground">#{e.execution_id}</td>
                   <td className="py-2.5 px-3">
-                    <span className="text-[10px] px-1.5 py-0.5 rounded font-bold uppercase bg-amber-500/10 text-amber-400 border border-amber-500/20">
+                    <span className="text-[10px] px-1.5 py-0.5 rounded font-bold uppercase bg-amber-500/10 text-amber-700 border border-amber-500/20">
                       SIMULATED
                     </span>
                   </td>
-                  <td className="py-2.5 px-3 text-slate-200 whitespace-nowrap max-w-[200px] truncate" title={e.pipeline_name}>
+                  <td className="py-2.5 px-3 text-foreground whitespace-nowrap max-w-[200px] truncate" title={e.pipeline_name}>
                     <span className="inline-flex items-center gap-1.5">
-                      <span className="text-[9px] px-1 py-0.5 rounded bg-sky-500/15 text-sky-400 border border-sky-500/20 font-mono">SIM</span>
+                      <span className="text-[9px] px-1 py-0.5 rounded bg-sky-500/15 text-primary border border-sky-500/20 font-mono">SIM</span>
                       {e.pipeline_name}
                     </span>
                   </td>
                   <td className="py-2.5 px-3"><StatusBadge status={e.status} size="sm" /></td>
-                  <td className="py-2.5 px-3 font-mono text-slate-500 text-[10px] max-w-[140px] truncate" title={e.simulation_id}>
+                  <td className="py-2.5 px-3 font-mono text-muted-foreground text-[10px] max-w-[140px] truncate" title={e.simulation_id}>
                     {e.simulation_id ? e.simulation_id.slice(0, 12) + '…' : '—'}
                   </td>
-                  <td className="py-2.5 px-3 font-mono text-slate-400 whitespace-nowrap">{fmtDateTime(e.started_at)}</td>
-                  <td className="py-2.5 px-3 font-mono text-slate-400">{dur}</td>
-                  <td className="py-2.5 px-3 font-mono text-slate-500 text-[10px] max-w-[180px] truncate" title={e.output_location}>
+                  <td className="py-2.5 px-3 font-mono text-muted-foreground whitespace-nowrap">{fmtDateTime(e.started_at)}</td>
+                  <td className="py-2.5 px-3 font-mono text-muted-foreground">{dur}</td>
+                  <td className="py-2.5 px-3 font-mono text-muted-foreground text-[10px] max-w-[180px] truncate" title={e.output_location}>
                     {e.output_location ?? '—'}
                   </td>
                 </tr>
@@ -837,22 +829,22 @@ export default function Simulation({ refreshTrigger, sseStatus, sseEvents, lates
       <div className="flex items-start justify-between gap-4">
         <div className="flex items-center gap-3">
           <div className="p-2 rounded-xl bg-sky-500/10 border border-sky-500/20">
-            <FlaskConical className="w-5 h-5 text-sky-400" />
+            <FlaskConical className="w-5 h-5 text-primary" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-white tracking-tight">Simulation Lab</h1>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <h1 className="text-xl font-bold text-foreground tracking-tight">Simulation Lab</h1>
+            <p className="text-xs text-muted-foreground mt-0.5">
               Real-time supply-chain dependency simulation — isolated from operational data
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2">
           {lastRefreshed && (
-            <span className="text-[10px] text-slate-500 font-mono">updated {lastRefreshed}</span>
+            <span className="text-[10px] text-muted-foreground font-mono">updated {lastRefreshed}</span>
           )}
           <button
             onClick={fetchAll}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800 text-xs text-slate-300 hover:text-white hover:border-slate-600 transition-all cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-border bg-card text-xs text-foreground/85 hover:text-foreground hover:border-border transition-all cursor-pointer"
           >
             <RefreshCw className="w-3 h-3" />
             Refresh
@@ -861,19 +853,19 @@ export default function Simulation({ refreshTrigger, sseStatus, sseEvents, lates
       </div>
 
       {/* ── Safety Notice ────────────────────────────────────────────────── */}
-      <div className="flex items-start gap-2.5 px-4 py-3 rounded-xl bg-slate-800/50 border border-slate-700/50 text-xs text-slate-400">
-        <Info className="w-4 h-4 text-sky-400 flex-shrink-0 mt-0.5" />
+      <div className="flex items-start gap-2.5 px-4 py-3 rounded-xl bg-card border border-border text-xs text-muted-foreground">
+        <Info className="w-4 h-4 text-primary flex-shrink-0 mt-0.5" />
         <span>
-          Simulation events are <span className="text-slate-200 font-medium">isolated from operational data</span>.
-          Inventory, Olist records, replenishments, and protected executions (#36, #99586, #99653) are never modified.
-          Only <span className="font-mono text-sky-400">SIM-*</span> pipelines and <span className="font-mono text-sky-400">source_type = 'SIMULATED'</span> datasets are affected.
+          Simulation events are <span className="text-foreground font-medium">isolated from operational data</span>.
+          Live operational inventory ledger, Olist production history, and historical holdout executions are never modified.
+          Only <span className="font-mono text-primary">SIM-*</span> pipelines and <span className="font-mono text-primary">source_type = 'SIMULATED'</span> records are affected.
         </span>
       </div>
 
       {/* ── Olist Historical Order Replay Simulator ──────────────────────── */}
       <OlistReplayControlPanel refreshTrigger={refreshTrigger} />
 
-      {/* ── End-to-End Simulation Runner (Phase F3) ───────────────────────── */}
+      {/* ── End-to-End Simulation Runner ─────────────────────────────────── */}
       <E2ESimulationPanel onRunComplete={fetchAll} />
 
       {/* ── Top Grid: Control + Overview ─────────────────────────────────── */}
@@ -909,14 +901,16 @@ export default function Simulation({ refreshTrigger, sseStatus, sseEvents, lates
       {/* ── Scenario Architecture Guide ─────────────────────────────────── */}
       <ScenarioArchitectureGuide />
 
-      {/* ── Dataset Readiness Grid ────────────────────────────────────────── */}
-      <Section
-        icon={Database}
-        title="Simulated Dataset Readiness"
-        badge={`${datasets.length} datasets`}
-      >
-        <DatasetGrid datasets={datasets} loading={datasetsLoading} />
-      </Section>
+      {/* ── Dataset Readiness Grid (rendered only when virtual feeds exist) ─ */}
+      {(datasetsLoading || datasets.length > 0) && (
+        <Section
+          icon={Database}
+          title="Simulated Dataset Readiness"
+          badge={`${datasets.length} datasets`}
+        >
+          <DatasetGrid datasets={datasets} loading={datasetsLoading} />
+        </Section>
+      )}
 
       {/* ── Decision Timeline ─────────────────────────────────────────────── */}
       <Section

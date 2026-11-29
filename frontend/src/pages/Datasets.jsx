@@ -15,7 +15,7 @@ function getDatasetProvenance(d) {
       upstream: 'Real-Time Olist Data Stream (Part 2 Simulation)',
       icon: ShoppingBag,
       isVirtual: false,
-      badgeColor: 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20'
+      badgeColor: 'bg-cyan-500/10 text-cyan-700 border-cyan-500/20'
     };
   }
 
@@ -25,7 +25,7 @@ function getDatasetProvenance(d) {
       upstream: 'Olist Regional State Logistics (SP, RJ, MG, RS)',
       icon: MapPin,
       isVirtual: false,
-      badgeColor: 'bg-purple-500/10 text-purple-400 border-purple-500/20'
+      badgeColor: 'bg-purple-500/10 text-violet-700 border-purple-500/20'
     };
   }
 
@@ -35,7 +35,7 @@ function getDatasetProvenance(d) {
       upstream: 'Olist Multi-Channel Payment Ingestion',
       icon: CreditCard,
       isVirtual: false,
-      badgeColor: 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
+      badgeColor: 'bg-emerald-500/10 text-emerald-700 border-emerald-500/20'
     };
   }
 
@@ -45,7 +45,7 @@ function getDatasetProvenance(d) {
       upstream: 'Operational Pipeline & Feature Store',
       icon: Layers,
       isVirtual: false,
-      badgeColor: 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+      badgeColor: 'bg-amber-500/10 text-amber-700 border-amber-500/20'
     };
   }
 
@@ -54,7 +54,7 @@ function getDatasetProvenance(d) {
     upstream: 'Authoritative Data Store',
     icon: Database,
     isVirtual: false,
-    badgeColor: 'bg-sky-500/10 text-sky-400 border-sky-500/20'
+    badgeColor: 'bg-sky-500/10 text-primary border-sky-500/20'
   };
 }
 
@@ -143,8 +143,8 @@ export default function Datasets({ refreshTrigger }) {
       {/* Page Header & Controls */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-2xl font-bold text-white tracking-tight">Dataset Synchronization &amp; Live Status</h2>
-          <p className="text-xs sm:text-sm text-slate-400 mt-1">
+          <h2 className="text-2xl font-bold text-foreground tracking-tight">Dataset Synchronization &amp; Live Status</h2>
+          <p className="text-xs sm:text-sm text-muted-foreground mt-1">
             Tracking live readiness, version evolution, and record volumes across authoritative Olist and operational data streams.
           </p>
         </div>
@@ -152,44 +152,44 @@ export default function Datasets({ refreshTrigger }) {
         {/* Filter Controls */}
         <div className="flex flex-wrap items-center gap-3">
           {/* Category Filter */}
-          <div className="flex items-center gap-2 bg-slate-800/80 border border-slate-700/80 rounded-xl px-3 py-1.5 text-xs">
-            <Layers className="w-3.5 h-3.5 text-sky-400" />
-            <span className="text-slate-400 font-medium">Dataset Category:</span>
+          <div className="flex items-center gap-2 bg-card border border-border rounded-xl px-3 py-1.5 text-xs">
+            <Layers className="w-3.5 h-3.5 text-primary" />
+            <span className="text-muted-foreground font-medium">Dataset Category:</span>
             <select
               value={scopeFilter}
               onChange={handleScopeChange}
-              className="bg-transparent text-white font-semibold focus:outline-none cursor-pointer"
+              className="bg-transparent text-foreground font-semibold focus:outline-none cursor-pointer"
             >
-              <option value="ALL" className="bg-slate-900 text-white">All Authoritative ({totalCount})</option>
-              <option value="OLIST" className="bg-slate-900 text-white">Olist E-Commerce</option>
-              <option value="REGIONAL" className="bg-slate-900 text-white">Regional State Hubs</option>
-              <option value="PAYMENTS" className="bg-slate-900 text-white">Payment Rails</option>
-              <option value="OPERATIONAL" className="bg-slate-900 text-white">Operational &amp; Features</option>
+              <option value="ALL" className="bg-card text-foreground">All Authoritative ({totalCount})</option>
+              <option value="OLIST" className="bg-card text-foreground">Olist E-Commerce</option>
+              <option value="REGIONAL" className="bg-card text-foreground">Regional State Hubs</option>
+              <option value="PAYMENTS" className="bg-card text-foreground">Payment Rails</option>
+              <option value="OPERATIONAL" className="bg-card text-foreground">Operational &amp; Features</option>
             </select>
           </div>
 
           {/* Page Size */}
-          <div className="flex items-center gap-2 bg-slate-800/80 border border-slate-700/80 rounded-xl px-3 py-1.5 text-xs">
-            <span className="text-slate-400 font-medium">Page Size:</span>
+          <div className="flex items-center gap-2 bg-card border border-border rounded-xl px-3 py-1.5 text-xs">
+            <span className="text-muted-foreground font-medium">Page Size:</span>
             <select
               value={limit}
               onChange={handleLimitChange}
-              className="bg-transparent text-white font-semibold focus:outline-none cursor-pointer"
+              className="bg-transparent text-foreground font-semibold focus:outline-none cursor-pointer"
             >
-              <option value={10} className="bg-slate-900 text-white">10</option>
-              <option value={25} className="bg-slate-900 text-white">25</option>
-              <option value={50} className="bg-slate-900 text-white">50</option>
+              <option value={10} className="bg-card text-foreground">10</option>
+              <option value={25} className="bg-card text-foreground">25</option>
+              <option value={50} className="bg-card text-foreground">50</option>
             </select>
           </div>
         </div>
       </div>
 
       {/* Provenance Architecture Explanatory Banner */}
-      <div className="bg-gradient-to-r from-sky-950/40 to-indigo-950/40 border border-sky-500/20 rounded-xl p-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-3 text-sky-200">
+      <div className="bg-muted/50 border border-sky-500/20 rounded-xl p-4 flex flex-col md:flex-row items-start md:items-center justify-between gap-3 text-sky-800">
         <div className="flex items-start gap-3">
-          <Info className="w-5 h-5 flex-shrink-0 text-sky-400 mt-0.5" />
+          <Info className="w-5 h-5 flex-shrink-0 text-primary mt-0.5" />
           <div className="text-xs leading-relaxed">
-            <span className="font-semibold text-sky-300">Authoritative Data Provenance: </span>
+            <span className="font-semibold text-primary">Authoritative Data Provenance: </span>
             All displayed datasets represent real physical tables from the Brazilian Olist e-commerce database, regional state logistics hubs (São Paulo, Rio de Janeiro, Minas Gerais, Rio Grande do Sul), multi-channel payment streams, and the operational feature store. Synthetic dummy placeholders have been eliminated.
           </div>
         </div>
@@ -197,8 +197,8 @@ export default function Datasets({ refreshTrigger }) {
 
       {/* Error Banner */}
       {error && (
-        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-300 flex items-center gap-3">
-          <AlertCircle className="w-5 h-5 flex-shrink-0 text-rose-400" />
+        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20 text-destructive flex items-center gap-3">
+          <AlertCircle className="w-5 h-5 flex-shrink-0 text-destructive" />
           <p className="text-sm">{error}</p>
         </div>
       )}
@@ -220,18 +220,18 @@ export default function Datasets({ refreshTrigger }) {
               return (
                 <div 
                   key={d.dataset_id}
-                  className="bg-slate-800/80 border border-slate-700/70 rounded-2xl p-5 flex flex-col justify-between shadow-sm hover:border-slate-600 transition-all"
+                  className="bg-card border border-border rounded-2xl p-5 flex flex-col justify-between shadow-sm hover:border-border transition-all"
                 >
                   <div>
                     {/* Header */}
-                    <div className="flex items-start justify-between pb-3 border-b border-slate-700/60 gap-2">
+                    <div className="flex items-start justify-between pb-3 border-b border-border gap-2">
                       <div className="flex items-center gap-2.5">
-                        <div className="p-2 bg-indigo-500/10 border border-indigo-500/20 rounded-lg text-indigo-400">
+                        <div className="p-2 bg-indigo-500/10 border border-indigo-500/20 rounded-lg text-primary">
                           <ProvIcon className="w-4 h-4" />
                         </div>
                         <div>
-                          <h3 className="text-base font-bold text-white">{d.dataset_name}</h3>
-                          <span className="font-mono text-[11px] text-slate-400">{d.table_name}</span>
+                          <h3 className="text-base font-bold text-foreground">{d.dataset_name}</h3>
+                          <span className="font-mono text-[11px] text-muted-foreground">{d.table_name}</span>
                         </div>
                       </div>
                       <div className="flex flex-col items-end gap-1">
@@ -244,35 +244,35 @@ export default function Datasets({ refreshTrigger }) {
 
                     {/* Metrics */}
                     <div className="mt-4 grid grid-cols-2 gap-3">
-                      <div className="bg-slate-900/60 p-2.5 rounded-xl border border-slate-800 text-xs">
-                        <span className="text-[11px] text-slate-400 block">Current Version</span>
-                        <span className="font-mono text-base font-bold text-sky-400 mt-0.5 block">
+                      <div className="bg-card p-2.5 rounded-xl border border-border text-xs">
+                        <span className="text-[11px] text-muted-foreground block">Current Version</span>
+                        <span className="font-mono text-base font-bold text-primary mt-0.5 block">
                           v{d.current_version || 1}
                         </span>
                       </div>
-                      <div className="bg-slate-900/60 p-2.5 rounded-xl border border-slate-800 text-xs">
-                        <span className="text-[11px] text-slate-400 block">Total Rows</span>
-                        <span className="font-mono text-base font-bold text-slate-200 mt-0.5 block">
+                      <div className="bg-card p-2.5 rounded-xl border border-border text-xs">
+                        <span className="text-[11px] text-muted-foreground block">Total Rows</span>
+                        <span className="font-mono text-base font-bold text-foreground mt-0.5 block">
                           {d.row_count ? d.row_count.toLocaleString() : '0'}
                         </span>
-                        <span className="text-[10px] text-slate-500 block truncate">
+                        <span className="text-[10px] text-muted-foreground block truncate">
                           Authoritative records
                         </span>
                       </div>
                     </div>
 
-                    <div className="mt-3 text-[11px] text-slate-400 border-t border-slate-800/80 pt-2 flex items-center justify-between">
+                    <div className="mt-3 text-[11px] text-muted-foreground border-t border-border pt-2 flex items-center justify-between">
                       <span className="truncate">{prov.upstream}</span>
-                      <span className="font-mono text-[10px] text-slate-500">ID #{d.dataset_id}</span>
+                      <span className="font-mono text-[10px] text-muted-foreground">ID #{d.dataset_id}</span>
                     </div>
                   </div>
 
-                  <div className="mt-4 pt-3 border-t border-slate-700/60 flex items-center justify-between text-xs text-slate-400">
+                  <div className="mt-4 pt-3 border-t border-border flex items-center justify-between text-xs text-muted-foreground">
                     <span className="flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-slate-500" />
+                      <Clock className="w-3.5 h-3.5 text-muted-foreground" />
                       <span>{d.last_updated_at ? new Date(d.last_updated_at).toLocaleTimeString() : 'Awaiting stream'}</span>
                     </span>
-                    <span className="text-[10px] font-mono text-emerald-400">LIVE SYNCED</span>
+                    <span className="text-[10px] font-mono text-emerald-700">LIVE SYNCED</span>
                   </div>
                 </div>
               );
@@ -281,17 +281,17 @@ export default function Datasets({ refreshTrigger }) {
 
           {/* Pagination Controls */}
           {totalPages > 1 && (
-            <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-slate-800 text-xs text-slate-400">
+            <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-border text-xs text-muted-foreground">
               <div>
-                Showing <span className="font-semibold text-white">{startItem}</span> to{' '}
-                <span className="font-semibold text-white">{endItem}</span> of{' '}
-                <span className="font-semibold text-white">{totalCount}</span> authoritative datasets
+                Showing <span className="font-semibold text-foreground">{startItem}</span> to{' '}
+                <span className="font-semibold text-foreground">{endItem}</span> of{' '}
+                <span className="font-semibold text-foreground">{totalCount}</span> authoritative datasets
               </div>
               <div className="flex items-center gap-2">
                 <button
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
                   disabled={page === 1}
-                  className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800 text-white disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-700 transition"
+                  className="px-3 py-1.5 rounded-lg border border-border bg-card text-foreground disabled:opacity-40 disabled:cursor-not-allowed hover:bg-muted transition"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -299,7 +299,7 @@ export default function Datasets({ refreshTrigger }) {
                 <button
                   onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                   disabled={page === totalPages}
-                  className="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800 text-white disabled:opacity-40 disabled:cursor-not-allowed hover:bg-slate-700 transition"
+                  className="px-3 py-1.5 rounded-lg border border-border bg-card text-foreground disabled:opacity-40 disabled:cursor-not-allowed hover:bg-muted transition"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>

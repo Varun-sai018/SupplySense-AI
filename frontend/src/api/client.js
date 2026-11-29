@@ -42,6 +42,11 @@ export const getDependencies = async (config = {}) => {
   return response.data;
 };
 
+export const getBusinessRules = async (config = {}) => {
+  const response = await api.get('/api/observability/dependencies/rules', config);
+  return response.data;
+};
+
 export const getDependencyDecisions = async (params = {}, config = {}) => {
   const response = await api.get('/api/observability/dependencies/decisions', { params, ...config });
   return response.data;
@@ -190,15 +195,15 @@ export const stopSimulator = async (config = {}) => {
 };
 
 export const getSimulatedDatasets = async (config = {}) => {
-  const response = await api.get('/api/observability/datasets', config);
-  // Filter client-side to return only SIMULATED datasets
-  const all = response.data || [];
-  return all.filter((d) => d.source_type === 'SIMULATED');
+  const response = await api.get('/api/observability/datasets', { params: { limit: 100 }, ...config });
+  // Unwrap paginated payload and filter client-side for SIMULATED datasets
+  const all = Array.isArray(response.data) ? response.data : (response.data?.items || response.data?.datasets || []);
+  return all.filter((d) => d.source_type === 'SIMULATED' || d.dataset_name?.startsWith('SIM_'));
 };
 
 export const getSimulatedExecutions = async (params = {}, config = {}) => {
-  const response = await api.get('/api/observability/executions', { params: { limit: 100, ...params }, ...config });
-  const all = response.data || [];
+  const response = await api.get('/api/observability/executions', { params: { limit: 100, scope: 'SIMULATED', ...params }, ...config });
+  const all = Array.isArray(response.data) ? response.data : (response.data?.items || []);
   // Simulated pipelines are prefixed with SIM-
   return all.filter((e) => e.pipeline_name && e.pipeline_name.startsWith('SIM-'));
 };

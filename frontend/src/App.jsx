@@ -1,15 +1,17 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { Suspense, lazy, useState, useEffect, useCallback, useRef } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { getHealth } from './api/client';
 import useObservabilityEvents from './hooks/useObservabilityEvents';
 import Navbar from './components/Navbar';
 import Sidebar from './components/Sidebar';
-import Dashboard from './pages/Dashboard';
-import Executions from './pages/Executions';
-import Datasets from './pages/Datasets';
-import Dependencies from './pages/Dependencies';
-import Forecasts from './pages/Forecasts';
-import Simulation from './pages/Simulation';
+import LoadingSpinner from './components/LoadingSpinner';
+
+const Dashboard = lazy(() => import('./pages/Dashboard'));
+const Executions = lazy(() => import('./pages/Executions'));
+const Datasets = lazy(() => import('./pages/Datasets'));
+const Dependencies = lazy(() => import('./pages/Dependencies'));
+const Forecasts = lazy(() => import('./pages/Forecasts'));
+const Simulation = lazy(() => import('./pages/Simulation'));
 
 export default function App() {
   const [isHealthy, setIsHealthy] = useState(false);
@@ -35,6 +37,17 @@ export default function App() {
     setDependenciesTrigger((c) => c + 1);
     setSimulationTrigger((c) => c + 1);
     setLastUpdated(new Date().toLocaleTimeString());
+  }, []);
+
+  // Health check only (used on initial mount so child fetches at trigger=0 are not aborted)
+  const checkHealthOnly = useCallback(async () => {
+    try {
+      const res = await getHealth();
+      setIsHealthy(res?.status === 'healthy' && res?.database === 'connected');
+      setLastUpdated(new Date().toLocaleTimeString());
+    } catch {
+      setIsHealthy(false);
+    }
   }, []);
 
   // Health check & trigger update
@@ -158,10 +171,10 @@ export default function App() {
     }
   });
 
-  // Initial check on mount
+  // Initial check on mount (update health badge without bumping triggers & aborting initial fetches)
   useEffect(() => {
-    checkHealthAndTrigger();
-  }, [checkHealthAndTrigger]);
+    checkHealthOnly();
+  }, [checkHealthOnly]);
 
   // Periodic Auto-refresh interval (15 seconds fallback when not triggered by SSE)
   useEffect(() => {
@@ -180,7 +193,7 @@ export default function App() {
 
   return (
     <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
-      <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans">
+      <div className="min-h-screen bg-background text-foreground flex flex-col font-sans">
         {/* Global Top Navbar */}
         <Navbar
           isHealthy={isHealthy}
@@ -202,29 +215,26 @@ export default function App() {
           />
 
           {/* Main View Container */}
-          <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 bg-slate-950/60">
-            <div className="max-w-7xl mx-auto space-y-4">
+          <main className="flex-1 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8 bg-background">
+            <div className="max-w-[1400px] mx-auto space-y-6">
               {/* Real-time Gateway Alert Banner */}
               {activeAlerts && activeAlerts.length > 0 && (
                 <div className="space-y-2">
                   {activeAlerts.map((alert, idx) => (
                     <div
                       key={alert.event_id || idx}
-                      className="p-4 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-200 flex items-start justify-between shadow-lg shadow-rose-950/30 animate-pulse"
+                      className="p-4 rounded-lg bg-destructive/10 border border-destructive/30 text-foreground flex items-start justify-between"
                     >
                       <div className="flex items-center gap-3">
-                        <span className="flex h-3 w-3 relative">
-                          <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-                          <span className="relative inline-flex rounded-full h-3 w-3 bg-rose-500"></span>
-                        </span>
+                        <span className="h-2.5 w-2.5 rounded-full bg-destructive shrink-0" />
                         <div>
-                          <div className="text-xs font-bold uppercase tracking-wider text-rose-300">
+                          <div className="text-xs font-semibold uppercase tracking-wider text-destructive">
                             {alert.entity} — {alert.severity} Incident
                           </div>
-                          <div className="text-sm font-semibold text-white mt-0.5">
+                          <div className="text-sm font-medium text-foreground mt-0.5">
                             {alert.data?.message || 'Payment success rate degraded below operational threshold.'}
                           </div>
-                          <div className="text-[11px] text-rose-300/80 font-mono mt-1">
+                          <div className="text-xs text-muted-foreground font-mono mt-1">
                             Success Rate: {alert.data?.success_rate ? `${(alert.data.success_rate * 100).toFixed(1)}%` : 'Degraded'} | Event ID: {alert.event_id}
                           </div>
                         </div>
@@ -234,51 +244,53 @@ export default function App() {
                 </div>
               )}
 
-              <Routes>
-                <Route
-                  path="/"
-                  element={
-                    <Dashboard
-                      refreshTrigger={globalTrigger}
-                      inventoryTrigger={inventoryTrigger}
-                      executionsTrigger={executionsTrigger}
-                      sseStatus={sseStatus}
-                      sseEvents={sseEvents}
-                      latestEvent={latestEvent}
-                    />
-                  }
-                />
-                <Route
-                  path="/inventory"
-                  element={
-                    <Dashboard
-                      defaultTab="inventory"
-                      refreshTrigger={inventoryTrigger}
-                      inventoryTrigger={inventoryTrigger}
-                      executionsTrigger={executionsTrigger}
-                      sseStatus={sseStatus}
-                      sseEvents={sseEvents}
-                      latestEvent={latestEvent}
-                    />
-                  }
-                />
-                <Route path="/executions" element={<Executions refreshTrigger={executionsTrigger} />} />
-                <Route path="/datasets" element={<Datasets refreshTrigger={datasetsTrigger} />} />
-                <Route path="/dependencies" element={<Dependencies refreshTrigger={dependenciesTrigger} />} />
-                <Route path="/forecasts" element={<Forecasts refreshTrigger={globalTrigger} />} />
-                <Route
-                  path="/simulation"
-                  element={
-                    <Simulation
-                      refreshTrigger={simulationTrigger}
-                      sseStatus={sseStatus}
-                      sseEvents={sseEvents}
-                      latestEvent={latestEvent}
-                    />
-                  }
-                />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
+              <Suspense fallback={<LoadingSpinner message="Loading workspace module..." />}>
+                <Routes>
+                  <Route
+                    path="/"
+                    element={
+                      <Dashboard
+                        refreshTrigger={globalTrigger}
+                        inventoryTrigger={inventoryTrigger}
+                        executionsTrigger={executionsTrigger}
+                        sseStatus={sseStatus}
+                        sseEvents={sseEvents}
+                        latestEvent={latestEvent}
+                      />
+                    }
+                  />
+                  <Route
+                    path="/inventory"
+                    element={
+                      <Dashboard
+                        defaultTab="inventory"
+                        refreshTrigger={inventoryTrigger}
+                        inventoryTrigger={inventoryTrigger}
+                        executionsTrigger={executionsTrigger}
+                        sseStatus={sseStatus}
+                        sseEvents={sseEvents}
+                        latestEvent={latestEvent}
+                      />
+                    }
+                  />
+                  <Route path="/executions" element={<Executions refreshTrigger={executionsTrigger} />} />
+                  <Route path="/datasets" element={<Datasets refreshTrigger={datasetsTrigger} />} />
+                  <Route path="/dependencies" element={<Dependencies refreshTrigger={dependenciesTrigger} />} />
+                  <Route path="/forecasts" element={<Forecasts refreshTrigger={globalTrigger} />} />
+                  <Route
+                    path="/simulation"
+                    element={
+                      <Simulation
+                        refreshTrigger={simulationTrigger}
+                        sseStatus={sseStatus}
+                        sseEvents={sseEvents}
+                        latestEvent={latestEvent}
+                      />
+                    }
+                  />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              </Suspense>
             </div>
           </main>
         </div>

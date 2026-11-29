@@ -8,17 +8,17 @@ export default function ConditionBadge({ condition }) {
 
   const normalized = String(condition).toUpperCase();
 
-  let style = 'bg-slate-700/50 text-slate-300 border-slate-600';
+  let style = 'bg-muted text-muted-foreground border-border';
   let desc = '';
 
   if (normalized === 'ALL') {
-    style = 'bg-indigo-500/10 text-indigo-400 border-indigo-500/20';
+    style = 'bg-primary/10 text-primary border-primary/20';
     desc = 'All dependencies required';
   } else if (normalized === 'ANY') {
-    style = 'bg-purple-500/10 text-purple-400 border-purple-500/20';
+    style = 'bg-violet-50 text-violet-700 border-violet-200';
     desc = 'Any 1 dependency required';
   } else if (normalized === 'QUORUM') {
-    style = 'bg-cyan-500/10 text-cyan-400 border-cyan-500/20';
+    style = 'bg-emerald-50 text-emerald-700 border-emerald-200';
     desc = 'Quorum threshold required';
   }
 

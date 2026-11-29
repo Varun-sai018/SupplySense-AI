@@ -51,12 +51,12 @@ import {
 
 // Accessible high-contrast color palette for categories
 const CATEGORY_COLORS = [
-  '#38bdf8', // sky-400
-  '#f59e0b', // amber-500
-  '#10b981', // emerald-500
-  '#a855f7', // purple-500
+  '#2563eb', // sky-400
+  '#d97706', // amber-500
+  '#059669', // emerald-500
+  '#7c3aed', // purple-500
   '#ec4899', // pink-500
-  '#06b6d4', // cyan-500
+  '#0891b2', // cyan-500
   '#84cc16', // lime-500
   '#f97316', // orange-500
   '#6366f1', // indigo-500
@@ -112,15 +112,18 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
   const fetchExecutions = useCallback(async () => {
     try {
       setError(null);
-      const res = await getForecasts({ limit: 15 });
+      const res = await getForecasts({ limit: 50 });
       const execList = Array.isArray(res) ? res : (res?.forecasts || []);
       setExecutions(execList);
 
       if (execList.length > 0) {
-        // Choose best default: execution with status COMPLETED
-        const completed = execList.find(e => e.status === 'COMPLETED');
-        const defaultId = completed ? completed.execution_id : execList[0].execution_id;
-        setSelectedExecId(prev => prev || defaultId);
+        // Prefer historical holdout partition with benchmark artifacts or latest completed run
+        const preferred =
+          execList.find(e => e.has_benchmark) ||
+          execList.find(e => e.data_provenance === 'HISTORICAL' || e.row_count === 770) ||
+          execList.find(e => e.status === 'COMPLETED') ||
+          execList[0];
+        setSelectedExecId(prev => prev || preferred.execution_id);
       }
     } catch (err) {
       console.error('Failed to load forecast executions:', err);
@@ -170,14 +173,22 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
   // ----------------------------------------------------
   const fetchModelMetrics = useCallback(async () => {
     if (!selectedExecId) return;
+    const selectedExec = executions.find(e => e.execution_id === selectedExecId);
+    const benchmarkExec = selectedExec?.has_benchmark
+      ? selectedExec
+      : executions.find(e => e.has_benchmark);
+    if (!benchmarkExec) {
+      setModelComparison(null);
+      return;
+    }
     try {
-      const res = await getModelComparison(selectedExecId);
+      const res = await getModelComparison(benchmarkExec.execution_id);
       setModelComparison(res);
     } catch (err) {
-      console.warn(`Model comparison not found for execution #${selectedExecId}:`, err);
+      console.warn(`Model comparison not found for execution #${benchmarkExec.execution_id}:`, err);
       setModelComparison(null);
     }
-  }, [selectedExecId]);
+  }, [selectedExecId, executions]);
 
   useEffect(() => {
     if (selectedExecId) {
@@ -285,9 +296,9 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
     return trendsData?.weekly_trends || [];
   }, [trendsData]);
 
-  // Horizon focus region for Recharts ReferenceArea (Issue 3)
+  // Horizon focus region for Recharts ReferenceArea (omitted for short <=2 week windows)
   const horizonFocusArea = useMemo(() => {
-    if (!fullChartTrends || fullChartTrends.length < 2) return null;
+    if (!fullChartTrends || fullChartTrends.length < 3 || forecastMode === 'future') return null;
     if (horizonFilter === '7d') {
       const lastWeek = fullChartTrends[fullChartTrends.length - 1];
       return {
@@ -306,12 +317,16 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
       };
     }
     return null;
-  }, [fullChartTrends, horizonFilter]);
+  }, [fullChartTrends, horizonFilter, forecastMode]);
 
   // ----------------------------------------------------
   // Section 1: Demand Intelligence Overview KPIs
   // ----------------------------------------------------
   const kpiData = useMemo(() => {
+    const firstWeek = fullChartTrends[0]?.week_label;
+    const lastWeek = fullChartTrends[fullChartTrends.length - 1]?.week_label;
+    const liveSpan = firstWeek && lastWeek ? `${firstWeek} to ${lastWeek}` : '—';
+
     if (!categoryRanking || categoryRanking.length === 0) {
       return {
         growingCount: 0,
@@ -324,7 +339,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
         highDemandVolume: 0,
         totalForecastDemand: 0,
         stockoutRiskCount: 0,
-        forecastPeriodLabel: '2018-W22 to 2018-W35'
+        forecastPeriodLabel: liveSpan
       };
     }
 
@@ -338,12 +353,14 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
     // Stockout risk count from products or low inventory
     const criticalProducts = productsData?.items?.filter(p => p.stockout_risk === 'CRITICAL_STOCKOUT' || p.stockout_risk === 'HIGH_RISK') || [];
 
-    let periodLabel = 'May 28 – Aug 27, 2018 (14 Weeks)';
+    let periodLabel = `${liveSpan} (${fullChartTrends.length} Weeks)`;
     if (forecastMode === 'future') {
       periodLabel = horizonFilter === '7d' ? 'Next 7 Days (Forward ISO Week)' : 'Next 14 Days (Forward 2 Weeks)';
-    } else {
-      if (horizonFilter === '7d') periodLabel = 'Week 1 (May 28 – Jun 03, 2018)';
-      else if (horizonFilter === '14d') periodLabel = 'Weeks 1–2 (May 28 – Jun 10, 2018)';
+    } else if (horizonFilter === '7d') {
+      periodLabel = lastWeek ? `Week ${lastWeek} (7D Window)` : '7D Window';
+    } else if (horizonFilter === '14d') {
+      const wStart = fullChartTrends[Math.max(0, fullChartTrends.length - 2)]?.week_label;
+      periodLabel = wStart && lastWeek ? `${wStart} → ${lastWeek} (14D Window)` : '14D Window';
     }
 
     return {
@@ -359,7 +376,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
       stockoutRiskCount: criticalProducts.length,
       forecastPeriodLabel: periodLabel
     };
-  }, [categoryRanking, productsData, forecastMode, horizonFilter]);
+  }, [categoryRanking, productsData, forecastMode, horizonFilter, fullChartTrends]);
 
   // ----------------------------------------------------
   // Section 2: Automated Business Insights Generator
@@ -375,7 +392,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
         type: 'growth',
         category: topGainer.english_name,
         badge: 'SURGING DEMAND',
-        badgeColor: 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30',
+        badgeColor: 'bg-emerald-500/20 text-emerald-700 border-emerald-500/30',
         text: `${topGainer.english_name.replace(/_/g, ' ')} is showing the strongest demand expansion with a projected growth of +${topGainer.pct_change}% across the selected horizon (${topGainer.total_demand.toLocaleString()} units).`,
         metric: `+${topGainer.pct_change}% velocity`
       });
@@ -388,7 +405,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
         type: 'decline',
         category: topDecliner.english_name,
         badge: 'COOLING DEMAND',
-        badgeColor: 'bg-rose-500/20 text-rose-400 border-rose-500/30',
+        badgeColor: 'bg-rose-500/20 text-destructive border-rose-500/30',
         text: `${topDecliner.english_name.replace(/_/g, ' ')} demand is softening (-${Math.abs(topDecliner.pct_change)}%), reducing replenishment urgency to prevent excess holding costs.`,
         metric: `${topDecliner.pct_change}% adjustment`
       });
@@ -401,7 +418,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
         type: 'volume',
         category: topVol.english_name,
         badge: 'TOP VOLUME CATEGORY',
-        badgeColor: 'bg-sky-500/20 text-sky-400 border-sky-500/30',
+        badgeColor: 'bg-sky-500/20 text-primary border-sky-500/30',
         text: `${topVol.english_name.replace(/_/g, ' ')} represents the highest total customer order volume at ${topVol.total_demand.toLocaleString()} units (~${topVol.avg_demand} units/week).`,
         metric: `${topVol.total_demand.toLocaleString()} units`
       });
@@ -414,7 +431,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
         type: 'risk',
         category: highRiskProduct.category_english || 'Inventory',
         badge: 'STOCKOUT ALERT',
-        badgeColor: 'bg-amber-500/20 text-amber-400 border-amber-500/30',
+        badgeColor: 'bg-amber-500/20 text-amber-700 border-amber-500/30',
         text: `Product ${highRiskProduct.sku.slice(0, 8)} in ${highRiskProduct.category_english} has available stock (${highRiskProduct.available_quantity} units) covering only ${highRiskProduct.stock_coverage_days} days, well below lead time.`,
         metric: `${highRiskProduct.stock_coverage_days}d coverage`
       });
@@ -428,7 +445,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
         type: 'action',
         category: 'Replenishment',
         badge: 'ACTION RECOMMENDED',
-        badgeColor: 'bg-indigo-500/20 text-indigo-400 border-indigo-500/30',
+        badgeColor: 'bg-indigo-500/20 text-primary border-indigo-500/30',
         text: `Automated replenishment review recommended: ${needsReorder.length} SKU(s) in active categories have reached threshold deficits totaling ~${totalDeficit} units.`,
         metric: `${needsReorder.length} SKUs pending`
       });
@@ -489,15 +506,16 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
     const testBase = modelComparison?.test?.naive_baseline;
     const testXgb = modelComparison?.test?.xgboost;
 
-    const valCount = modelComparison?.validation?.prediction_count || 807;
-    const testCount = modelComparison?.test?.prediction_count || 770;
+    const valCount = modelComparison?.validation?.prediction_count ?? null;
+    const testCount = modelComparison?.test?.prediction_count ?? null;
 
     const valMaeImprovement = (valBase && valXgb)
       ? (((valBase.mae - valXgb.mae) / valBase.mae) * 100).toFixed(1)
-      : '-4.0';
+      : null;
     const testMaeImprovement = (testBase && testXgb)
       ? (((testBase.mae - testXgb.mae) / testBase.mae) * 100).toFixed(1)
-      : '+0.4';
+      : null;
+    const benchmarkExecId = modelComparison?.execution_id || selectedExecId;
 
     const featuresList = [
       { name: 'lag_1_demand', type: 'Autoregressive Lag', window: 'T-1 (Previous Week)', formula: 'D_(t-1)' },
@@ -516,52 +534,52 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
     return (
       <div className="space-y-6">
         {/* Model Architecture Header */}
-        <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-6 shadow-sm">
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-slate-800">
+        <div className="bg-card border border-border rounded-2xl p-6 shadow-sm">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-border">
             <div>
               <div className="flex items-center gap-2">
-                <span className="p-1.5 rounded-lg bg-sky-500/20 text-sky-400">
+                <span className="p-1.5 rounded-lg bg-sky-500/20 text-primary">
                   <Cpu className="w-5 h-5" />
                 </span>
-                <h3 className="text-lg font-bold text-white">XGBoost Regressor Model Architecture</h3>
-                <span className="px-2 py-0.5 rounded text-xs font-mono font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                <h3 className="text-lg font-bold text-foreground">XGBoost Regressor Model Architecture</h3>
+                <span className="px-2 py-0.5 rounded text-xs font-mono font-bold bg-emerald-500/20 text-emerald-700 border border-emerald-500/30">
                   ACTIVE PIPELINE v1.0
                 </span>
               </div>
-              <p className="text-xs text-slate-400 mt-1">
+              <p className="text-xs text-muted-foreground mt-1">
                 Trained on strictly chronological partitions to prevent lookahead leakage. Evaluated against real delivered holdout orders.
               </p>
             </div>
             <div className="flex items-center gap-3 text-xs font-mono">
-              <div className="bg-slate-800/80 px-3 py-1.5 rounded-lg border border-slate-700 text-slate-300">
-                Execution #{selectedExecId || '10579'}
+              <div className="bg-card px-3 py-1.5 rounded-lg border border-border text-foreground/85">
+                {benchmarkExecId ? `Execution #${benchmarkExecId}` : 'Benchmark Pending'}
               </div>
-              <div className="bg-slate-800/80 px-3 py-1.5 rounded-lg border border-slate-700 text-slate-300">
+              <div className="bg-card px-3 py-1.5 rounded-lg border border-border text-foreground/85">
                 11 Engineered Features
               </div>
             </div>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mt-4 text-xs">
-            <div className="bg-slate-950/60 p-3 rounded-xl border border-slate-800/80">
-              <div className="text-slate-400">Target Variable</div>
-              <div className="text-white font-mono font-bold mt-1">Weekly Delivered Items</div>
-              <div className="text-[10px] text-slate-500">ISO Week Aggregation</div>
+            <div className="bg-muted/40 p-3 rounded-xl border border-border">
+              <div className="text-muted-foreground">Target Variable</div>
+              <div className="text-foreground font-mono font-bold mt-1">Weekly Delivered Items</div>
+              <div className="text-[10px] text-muted-foreground">ISO Week Aggregation</div>
             </div>
-            <div className="bg-slate-950/60 p-3 rounded-xl border border-slate-800/80">
-              <div className="text-slate-400">Objective Function</div>
-              <div className="text-white font-mono font-bold mt-1">reg:squarederror</div>
-              <div className="text-[10px] text-slate-500">L2 Loss Minimization</div>
+            <div className="bg-muted/40 p-3 rounded-xl border border-border">
+              <div className="text-muted-foreground">Objective Function</div>
+              <div className="text-foreground font-mono font-bold mt-1">reg:squarederror</div>
+              <div className="text-[10px] text-muted-foreground">L2 Loss Minimization</div>
             </div>
-            <div className="bg-slate-950/60 p-3 rounded-xl border border-slate-800/80">
-              <div className="text-slate-400">Hyperparameters</div>
-              <div className="text-white font-mono font-bold mt-1">lr=0.05, depth=6</div>
-              <div className="text-[10px] text-slate-500">500 Trees, Early Stop 30</div>
+            <div className="bg-muted/40 p-3 rounded-xl border border-border">
+              <div className="text-muted-foreground">Hyperparameters</div>
+              <div className="text-foreground font-mono font-bold mt-1">lr=0.05, depth=6</div>
+              <div className="text-[10px] text-muted-foreground">Early-Stopped Boosted Ensemble</div>
             </div>
-            <div className="bg-slate-950/60 p-3 rounded-xl border border-slate-800/80">
-              <div className="text-slate-400">Validation Split</div>
-              <div className="text-white font-mono font-bold mt-1">Feb 19 – May 21, 2018</div>
-              <div className="text-[10px] text-slate-500">Holdout: May 28 – Aug 27</div>
+            <div className="bg-muted/40 p-3 rounded-xl border border-border">
+              <div className="text-muted-foreground">Validation Split</div>
+              <div className="text-foreground font-mono font-bold mt-1">Feb 19 – May 21, 2018</div>
+              <div className="text-[10px] text-muted-foreground">Holdout: May 28 – Aug 27</div>
             </div>
           </div>
         </div>
@@ -569,157 +587,175 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
         {/* Rigorous Model Evaluation Matrix */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
           {/* Validation Split Card */}
-          <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+          <div className="bg-card border border-border rounded-2xl p-6 shadow-sm space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-border">
               <div>
-                <h4 className="font-bold text-white text-sm flex items-center gap-2">
+                <h4 className="font-bold text-foreground text-sm flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-sky-400"></span>
                   Validation Split (Model Tuning)
                 </h4>
-                <p className="text-[11px] text-slate-400 mt-0.5">Timeframe: 2018-02-19 → 2018-05-21 ({valCount} records across 14 Weeks)</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  Timeframe: 2018-02-19 → 2018-05-21 ({valCount !== null ? `${valCount} records` : '— records'} across 14 Weeks)
+                </p>
               </div>
-              <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-amber-500/10 text-amber-400 border border-amber-500/30">
-                {valMaeImprovement > 0 ? `+${valMaeImprovement}% MAE Cut` : `${valMaeImprovement}% MAE (Baseline lower)`}
+              <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-amber-500/10 text-amber-700 border border-amber-500/30">
+                {valMaeImprovement === null
+                  ? '—'
+                  : (Number(valMaeImprovement) > 0 ? `+${valMaeImprovement}% MAE Cut` : `${valMaeImprovement}% MAE (Baseline lower)`)}
               </span>
             </div>
 
             <table className="w-full text-xs">
               <thead>
-                <tr className="text-slate-400 border-b border-slate-800 text-left">
+                <tr className="text-muted-foreground border-b border-border text-left">
                   <th className="pb-2">Metric</th>
                   <th className="pb-2 text-right">Naive Baseline</th>
                   <th className="pb-2 text-right">XGBoost ML</th>
                   <th className="pb-2 text-right">Difference</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60 font-mono">
+              <tbody className="divide-y divide-border font-mono">
                 <tr>
-                  <td className="py-2.5 font-sans text-slate-300">
-                    MAE <span className="text-[10px] text-slate-500 font-mono">(lower is better)</span>
+                  <td className="py-2.5 font-sans text-foreground/85">
+                    MAE <span className="text-[10px] text-muted-foreground font-mono">(lower is better)</span>
                   </td>
-                  <td className="py-2.5 text-right text-slate-300">{valBase ? valBase.mae.toFixed(4) : '7.9802'}</td>
-                  <td className="py-2.5 text-right font-bold text-sky-400">{valXgb ? valXgb.mae.toFixed(4) : '8.3003'}</td>
-                  <td className="py-2.5 text-right text-slate-400">
-                    {valBase && valXgb ? `${(((valBase.mae - valXgb.mae) / valBase.mae) * 100).toFixed(2)}%` : '-4.01%'}
+                  <td className="py-2.5 text-right text-foreground/85">{valBase ? valBase.mae.toFixed(4) : '—'}</td>
+                  <td className="py-2.5 text-right font-bold text-primary">{valXgb ? valXgb.mae.toFixed(4) : '—'}</td>
+                  <td className="py-2.5 text-right text-muted-foreground">
+                    {valBase && valXgb ? `${(((valBase.mae - valXgb.mae) / valBase.mae) * 100).toFixed(2)}%` : '—'}
                   </td>
                 </tr>
                 <tr>
-                  <td className="py-2.5 font-sans text-slate-300">
-                    RMSE <span className="text-[10px] text-slate-500 font-mono">(lower is better)</span>
+                  <td className="py-2.5 font-sans text-foreground/85">
+                    RMSE <span className="text-[10px] text-muted-foreground font-mono">(lower is better)</span>
                   </td>
-                  <td className="py-2.5 text-right text-slate-300">{valBase ? valBase.rmse.toFixed(4) : '15.3196'}</td>
-                  <td className="py-2.5 text-right font-bold text-sky-400">{valXgb ? valXgb.rmse.toFixed(4) : '16.6854'}</td>
-                  <td className="py-2.5 text-right text-slate-400">
-                    {valBase && valXgb ? `${(((valBase.rmse - valXgb.rmse) / valBase.rmse) * 100).toFixed(2)}%` : '-8.92%'}
+                  <td className="py-2.5 text-right text-foreground/85">{valBase ? valBase.rmse.toFixed(4) : '—'}</td>
+                  <td className="py-2.5 text-right font-bold text-primary">{valXgb ? valXgb.rmse.toFixed(4) : '—'}</td>
+                  <td className="py-2.5 text-right text-muted-foreground">
+                    {valBase && valXgb ? `${(((valBase.rmse - valXgb.rmse) / valBase.rmse) * 100).toFixed(2)}%` : '—'}
                   </td>
                 </tr>
                 <tr>
-                  <td className="py-2.5 font-sans text-slate-300">
-                    R² Score <span className="text-[10px] text-slate-500 font-mono">(higher is better)</span>
+                  <td className="py-2.5 font-sans text-foreground/85">
+                    R² Score <span className="text-[10px] text-muted-foreground font-mono">(higher is better)</span>
                   </td>
-                  <td className="py-2.5 text-right text-slate-300">{valBase ? valBase.r2.toFixed(4) : '0.8992'}</td>
-                  <td className="py-2.5 text-right font-bold text-sky-400">{valXgb ? valXgb.r2.toFixed(4) : '0.8804'}</td>
-                  <td className="py-2.5 text-right text-slate-400">
-                    {valBase && valXgb ? `${(((valXgb.r2 - valBase.r2) / valBase.r2) * 100).toFixed(2)}%` : '-2.09%'}
+                  <td className="py-2.5 text-right text-foreground/85">{valBase ? valBase.r2.toFixed(4) : '—'}</td>
+                  <td className="py-2.5 text-right font-bold text-primary">{valXgb ? valXgb.r2.toFixed(4) : '—'}</td>
+                  <td className="py-2.5 text-right text-muted-foreground">
+                    {valBase && valXgb ? `${(((valXgb.r2 - valBase.r2) / valBase.r2) * 100).toFixed(2)}%` : '—'}
                   </td>
                 </tr>
               </tbody>
             </table>
-            <p className="text-[11px] text-slate-400 leading-relaxed bg-slate-950/50 p-3 rounded-xl border border-slate-800/60">
-              <strong>Validation Behavior ({valCount} records):</strong> Naive persistence achieves 7.98 MAE, while XGBoost achieves 8.30 MAE (-4.0% difference). During stable non-peak periods, simple weekly persistence remains highly competitive against tree-based regressors.
+            <p className="text-[11px] text-muted-foreground leading-relaxed bg-muted/40 p-3 rounded-xl border border-border">
+              {valBase && valXgb ? (
+                <>
+                  <strong>Validation Behavior ({valCount} records):</strong> Naive persistence achieves {valBase.mae.toFixed(2)} MAE, while XGBoost achieves {valXgb.mae.toFixed(2)} MAE ({valMaeImprovement}% difference). During stable periods, weekly persistence remains competitive against tree regressors.
+                </>
+              ) : (
+                'Live validation comparison metrics will populate when backend benchmark artifacts are loaded.'
+              )}
             </p>
           </div>
 
           {/* Test Holdout Split Card */}
-          <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+          <div className="bg-card border border-border rounded-2xl p-6 shadow-sm space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-border">
               <div>
-                <h4 className="font-bold text-white text-sm flex items-center gap-2">
+                <h4 className="font-bold text-foreground text-sm flex items-center gap-2">
                   <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
-                  Test Holdout Split (Authoritative Execution #{selectedExecId || '10579'})
+                  Test Holdout Split ({benchmarkExecId ? `Execution #${benchmarkExecId}` : 'Benchmark Unavailable'})
                 </h4>
-                <p className="text-[11px] text-slate-400 mt-0.5">Timeframe: 2018-05-28 → 2018-08-27 ({testCount} records across 14 Weeks)</p>
+                <p className="text-[11px] text-muted-foreground mt-0.5">
+                  Timeframe: 2018-05-28 → 2018-08-27 ({testCount !== null ? `${testCount} records` : '— records'} across 14 Weeks)
+                </p>
               </div>
-              <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-emerald-500/10 text-emerald-400 border border-emerald-500/30">
-                +{testMaeImprovement}% MAE Cut
+              <span className="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-emerald-500/10 text-emerald-700 border border-emerald-500/30">
+                {testMaeImprovement === null ? '—' : `${Number(testMaeImprovement) >= 0 ? `+${testMaeImprovement}` : testMaeImprovement}% MAE Cut`}
               </span>
             </div>
 
             <table className="w-full text-xs">
               <thead>
-                <tr className="text-slate-400 border-b border-slate-800 text-left">
+                <tr className="text-muted-foreground border-b border-border text-left">
                   <th className="pb-2">Metric</th>
                   <th className="pb-2 text-right">Naive Baseline</th>
                   <th className="pb-2 text-right">XGBoost ML</th>
                   <th className="pb-2 text-right">Difference</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/60 font-mono">
+              <tbody className="divide-y divide-border font-mono">
                 <tr>
-                  <td className="py-2.5 font-sans text-slate-300">
-                    MAE <span className="text-[10px] text-slate-500 font-mono">(lower is better)</span>
+                  <td className="py-2.5 font-sans text-foreground/85">
+                    MAE <span className="text-[10px] text-muted-foreground font-mono">(lower is better)</span>
                   </td>
-                  <td className="py-2.5 text-right text-slate-300">{testBase ? testBase.mae.toFixed(4) : '9.4636'}</td>
-                  <td className="py-2.5 text-right font-bold text-emerald-400">{testXgb ? testXgb.mae.toFixed(4) : '9.4257'}</td>
-                  <td className="py-2.5 text-right text-emerald-400">
-                    +{testBase && testXgb ? (((testBase.mae - testXgb.mae) / testBase.mae) * 100).toFixed(2) : '0.40'}%
+                  <td className="py-2.5 text-right text-foreground/85">{testBase ? testBase.mae.toFixed(4) : '—'}</td>
+                  <td className="py-2.5 text-right font-bold text-emerald-700">{testXgb ? testXgb.mae.toFixed(4) : '—'}</td>
+                  <td className="py-2.5 text-right text-emerald-700">
+                    {testBase && testXgb ? `${(((testBase.mae - testXgb.mae) / testBase.mae) * 100) >= 0 ? '+' : ''}${(((testBase.mae - testXgb.mae) / testBase.mae) * 100).toFixed(2)}%` : '—'}
                   </td>
                 </tr>
                 <tr>
-                  <td className="py-2.5 font-sans text-slate-300">
-                    RMSE <span className="text-[10px] text-slate-500 font-mono">(lower is better)</span>
+                  <td className="py-2.5 font-sans text-foreground/85">
+                    RMSE <span className="text-[10px] text-muted-foreground font-mono">(lower is better)</span>
                   </td>
-                  <td className="py-2.5 text-right text-slate-300">{testBase ? testBase.rmse.toFixed(4) : '17.9912'}</td>
-                  <td className="py-2.5 text-right font-bold text-sky-400">{testXgb ? testXgb.rmse.toFixed(4) : '18.6006'}</td>
-                  <td className="py-2.5 text-right text-slate-400">
-                    {testBase && testXgb ? `${(((testBase.rmse - testXgb.rmse) / testBase.rmse) * 100).toFixed(2)}%` : '-3.39%'}
+                  <td className="py-2.5 text-right text-foreground/85">{testBase ? testBase.rmse.toFixed(4) : '—'}</td>
+                  <td className="py-2.5 text-right font-bold text-primary">{testXgb ? testXgb.rmse.toFixed(4) : '—'}</td>
+                  <td className="py-2.5 text-right text-muted-foreground">
+                    {testBase && testXgb ? `${(((testBase.rmse - testXgb.rmse) / testBase.rmse) * 100).toFixed(2)}%` : '—'}
                   </td>
                 </tr>
                 <tr>
-                  <td className="py-2.5 font-sans text-slate-300">
-                    R² Score <span className="text-[10px] text-slate-500 font-mono">(higher is better)</span>
+                  <td className="py-2.5 font-sans text-foreground/85">
+                    R² Score <span className="text-[10px] text-muted-foreground font-mono">(higher is better)</span>
                   </td>
-                  <td className="py-2.5 text-right text-slate-300">{testBase ? testBase.r2.toFixed(4) : '0.8351'}</td>
-                  <td className="py-2.5 text-right font-bold text-sky-400">{testXgb ? testXgb.r2.toFixed(4) : '0.8238'}</td>
-                  <td className="py-2.5 text-right text-slate-400">
-                    {testBase && testXgb ? `${(((testXgb.r2 - testBase.r2) / testBase.r2) * 100).toFixed(2)}%` : '-1.35%'}
+                  <td className="py-2.5 text-right text-foreground/85">{testBase ? testBase.r2.toFixed(4) : '—'}</td>
+                  <td className="py-2.5 text-right font-bold text-primary">{testXgb ? testXgb.r2.toFixed(4) : '—'}</td>
+                  <td className="py-2.5 text-right text-muted-foreground">
+                    {testBase && testXgb ? `${(((testXgb.r2 - testBase.r2) / testBase.r2) * 100).toFixed(2)}%` : '—'}
                   </td>
                 </tr>
               </tbody>
             </table>
-            <p className="text-[11px] text-slate-400 leading-relaxed bg-slate-950/50 p-3 rounded-xl border border-slate-800/60">
-              <strong>Empirical Generalization ({testCount} records):</strong> On the unseen test holdout split, XGBoost achieves a marginal MAE reduction (+0.4% from 9.46 to 9.43 units) over Naive Persistence. XGBoost does not outperform the baseline on RMSE (18.60 vs 17.99) or R² (0.824 vs 0.835), demonstrating that while tree regressors capture multi-week seasonality, weekly persistence remains a remarkably strong baseline in sparse retail.
+            <p className="text-[11px] text-muted-foreground leading-relaxed bg-muted/40 p-3 rounded-xl border border-border">
+              {testBase && testXgb ? (
+                <>
+                  <strong>Empirical Generalization ({testCount} records):</strong> On the unseen test holdout split, XGBoost achieves {testXgb.mae.toFixed(2)} MAE vs Naive Persistence {testBase.mae.toFixed(2)} ({testMaeImprovement}% difference), with RMSE {testXgb.rmse.toFixed(2)} vs {testBase.rmse.toFixed(2)} and R² {testXgb.r2.toFixed(3)} vs {testBase.r2.toFixed(3)}.
+                </>
+              ) : (
+                'Live test holdout metrics will populate once evaluation artifacts are returned by the backend.'
+              )}
             </p>
           </div>
         </div>
 
         {/* Feature Engineering Vector Table */}
-        <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
-          <div className="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div className="bg-card border border-border rounded-2xl p-6 shadow-sm space-y-4">
+          <div className="flex items-center justify-between pb-3 border-b border-border">
             <div>
-              <h4 className="font-bold text-white text-sm">Feature Engineering Vector (11 Regressors)</h4>
-              <p className="text-[11px] text-slate-400 mt-0.5">Strictly constructed from historical observations up to T-1 to prevent data leakage.</p>
+              <h4 className="font-bold text-foreground text-sm">Feature Engineering Vector (11 Regressors)</h4>
+              <p className="text-[11px] text-muted-foreground mt-0.5">Strictly constructed from historical observations up to T-1 to prevent data leakage.</p>
             </div>
-            <span className="text-xs font-mono text-slate-400">Continuous Weekly Grid</span>
+            <span className="text-xs font-mono text-muted-foreground">Continuous Weekly Grid</span>
           </div>
 
           <div className="overflow-x-auto">
             <table className="w-full text-xs text-left">
               <thead>
-                <tr className="text-slate-400 border-b border-slate-800">
+                <tr className="text-muted-foreground border-b border-border">
                   <th className="pb-2 font-semibold">Feature Name</th>
                   <th className="pb-2 font-semibold">Family</th>
                   <th className="pb-2 font-semibold">Observation Depth</th>
                   <th className="pb-2 font-semibold font-mono">Formula</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/50">
+              <tbody className="divide-y divide-border">
                 {featuresList.map((f, i) => (
-                  <tr key={i} className="hover:bg-slate-800/30">
-                    <td className="py-2 font-mono font-semibold text-sky-300">{f.name}</td>
-                    <td className="py-2 text-slate-300">{f.type}</td>
-                    <td className="py-2 text-slate-400">{f.window}</td>
-                    <td className="py-2 font-mono text-amber-300/90">{f.formula}</td>
+                  <tr key={i} className="hover:bg-card">
+                    <td className="py-2 font-mono font-semibold text-primary">{f.name}</td>
+                    <td className="py-2 text-foreground/85">{f.type}</td>
+                    <td className="py-2 text-muted-foreground">{f.window}</td>
+                    <td className="py-2 font-mono text-amber-700/90">{f.formula}</td>
                   </tr>
                 ))}
               </tbody>
@@ -728,49 +764,49 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
         </div>
 
         {/* Academic Defense Q&A Guide */}
-        <div className="bg-slate-900/90 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
-          <div className="flex items-center gap-2 pb-3 border-b border-slate-800">
-            <HelpCircle className="w-5 h-5 text-amber-400" />
-            <h4 className="font-bold text-white text-sm">Technical Evaluator & Academic Defense Guide</h4>
+        <div className="bg-card border border-border rounded-2xl p-6 shadow-sm space-y-4">
+          <div className="flex items-center gap-2 pb-3 border-b border-border">
+            <HelpCircle className="w-5 h-5 text-amber-700" />
+            <h4 className="font-bold text-foreground text-sm">Technical Evaluator & Academic Defense Guide</h4>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-            <div className="p-4 bg-slate-950/60 rounded-xl border border-slate-800 space-y-1.5">
-              <div className="font-bold text-amber-300 flex items-center gap-1.5">
-                <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center text-[10px] font-mono">Q1</span>
+            <div className="p-4 bg-muted/40 rounded-xl border border-border space-y-1.5">
+              <div className="font-bold text-amber-700 flex items-center gap-1.5">
+                <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-700 flex items-center justify-center text-[10px] font-mono">Q1</span>
                 Why are units expressed in Physical Items rather than Dollars?
               </div>
-              <p className="text-slate-300 leading-relaxed text-[11px]">
+              <p className="text-foreground/85 leading-relaxed text-[11px]">
                 Warehouse logistics (pallet racks, shelf capacity, freight bins) is constrained by physical item volumes, not revenue. A \$5,000 diamond ring takes the same physical space as a \$5 battery. Forecasting physical items directly matches warehouse constraint modeling.
               </p>
             </div>
 
-            <div className="p-4 bg-slate-950/60 rounded-xl border border-slate-800 space-y-1.5">
-              <div className="font-bold text-amber-300 flex items-center gap-1.5">
-                <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center text-[10px] font-mono">Q2</span>
+            <div className="p-4 bg-muted/40 rounded-xl border border-border space-y-1.5">
+              <div className="font-bold text-amber-700 flex items-center gap-1.5">
+                <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-700 flex items-center justify-center text-[10px] font-mono">Q2</span>
                 Why is ML trained at Category level rather than individual SKU level?
               </div>
-              <p className="text-slate-300 leading-relaxed text-[11px]">
+              <p className="text-foreground/85 leading-relaxed text-[11px]">
                 Empirical investigation reveals extreme sparsity in the Olist catalog: 55% of products (18,117 SKUs) have only 1 order across 2 years, with an average of 3.4 orders per SKU. Training regression trees directly on 32,951 sparse series causes catastrophic overfitting and zero-inflation. Category aggregation creates stable, continuous demand series.
               </p>
             </div>
 
-            <div className="p-4 bg-slate-950/60 rounded-xl border border-slate-800 space-y-1.5">
-              <div className="font-bold text-amber-300 flex items-center gap-1.5">
-                <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center text-[10px] font-mono">Q3</span>
+            <div className="p-4 bg-muted/40 rounded-xl border border-border space-y-1.5">
+              <div className="font-bold text-amber-700 flex items-center gap-1.5">
+                <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-700 flex items-center justify-center text-[10px] font-mono">Q3</span>
                 What does MAE Reduction mean, and why is it preferred over raw % Accuracy?
               </div>
-              <p className="text-slate-300 leading-relaxed text-[11px]">
+              <p className="text-foreground/85 leading-relaxed text-[11px]">
                 Mean Absolute Error measures the average unit discrepancy between forecast and reality. In the full holdout evaluation (770 unseen records), naive persistence achieves an MAE of 9.46 units, while XGBoost achieves 9.43 units—a marginal error reduction of +0.4%. We do not label this as "% accuracy" because regression metrics lack a fixed upper percentage bound, and on quadratic RMSE (18.60 vs 17.99), the naive baseline remains superior.
               </p>
             </div>
 
-            <div className="p-4 bg-slate-950/60 rounded-xl border border-slate-800 space-y-1.5">
-              <div className="font-bold text-amber-300 flex items-center gap-1.5">
-                <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-400 flex items-center justify-center text-[10px] font-mono">Q4</span>
+            <div className="p-4 bg-muted/40 rounded-xl border border-border space-y-1.5">
+              <div className="font-bold text-amber-700 flex items-center gap-1.5">
+                <span className="w-5 h-5 rounded-full bg-amber-500/20 text-amber-700 flex items-center justify-center text-[10px] font-mono">Q4</span>
                 How does this forecast trigger automated Rule B inventory reorders?
               </div>
-              <p className="text-slate-300 leading-relaxed text-[11px]">
+              <p className="text-foreground/85 leading-relaxed text-[11px]">
                 The forecast feeds directly into the Dependency Engine. When projected customer demand during supplier lead time (Demand × Lead Time) plus safety buffer exceeds available warehouse stock, the system automatically creates a replenishment recommendation for manager review.
               </p>
             </div>
@@ -786,16 +822,16 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
   return (
     <div className="space-y-6">
       {/* Top Workspace Header */}
-      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-sm">
+      <div className="bg-card border border-border rounded-2xl p-6 shadow-sm">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-sky-500/10 text-sky-400 border border-sky-500/20">
+              <div className="p-2.5 rounded-xl bg-sky-500/10 text-primary border border-sky-500/20">
                 <TrendingUp className="w-6 h-6" />
               </div>
               <div>
-                <h1 className="text-2xl font-bold text-white tracking-tight">Demand Intelligence Workspace</h1>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <h1 className="text-2xl font-bold text-foreground tracking-tight">Demand Intelligence Workspace</h1>
+                <p className="text-xs text-muted-foreground mt-0.5">
                   Predictive machine-learning forecasts, category trend velocity, product stockout risk exploration, and replenishment analytics.
                 </p>
               </div>
@@ -805,7 +841,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
           {/* Mode Controls & Horizon Selection */}
           <div className="flex flex-wrap items-center gap-3">
             {/* Mode Selector */}
-            <div className="bg-slate-950/80 p-1 rounded-xl border border-slate-800 flex items-center text-xs font-semibold">
+            <div className="bg-muted/40 p-1 rounded-xl border border-border flex items-center text-xs font-semibold">
               <button
                 onClick={() => {
                   setForecastMode('historical');
@@ -815,7 +851,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                 className={`px-3 py-1.5 rounded-lg transition-all ${
                   forecastMode === 'historical'
                     ? 'bg-sky-500 text-white shadow-sm'
-                    : 'text-slate-400 hover:text-white'
+                    : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
                 Historical Evaluation
@@ -828,8 +864,8 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                 }}
                 className={`px-3 py-1.5 rounded-lg transition-all ${
                   forecastMode === 'future'
-                    ? 'bg-emerald-500 text-slate-950 font-bold shadow-sm'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-emerald-500 text-foreground font-bold shadow-sm'
+                    : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
                 Future Forecasting (Operational)
@@ -837,13 +873,13 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
             </div>
 
             {/* Horizon Filter (7d, 14d, full) */}
-            <div className="bg-slate-950/80 p-1 rounded-xl border border-slate-800 flex items-center text-xs font-semibold">
+            <div className="bg-muted/40 p-1 rounded-xl border border-border flex items-center text-xs font-semibold">
               <button
                 onClick={() => setHorizonFilter('7d')}
                 className={`px-2.5 py-1.5 rounded-lg transition-all ${
                   horizonFilter === '7d'
-                    ? 'bg-slate-800 text-white font-bold'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-card text-foreground font-bold'
+                    : 'text-muted-foreground hover:text-foreground'
                 }`}
                 title="7-Day Horizon (1 Week)"
               >
@@ -853,8 +889,8 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                 onClick={() => setHorizonFilter('14d')}
                 className={`px-2.5 py-1.5 rounded-lg transition-all ${
                   horizonFilter === '14d'
-                    ? 'bg-slate-800 text-white font-bold'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-card text-foreground font-bold'
+                    : 'text-muted-foreground hover:text-foreground'
                 }`}
                 title="14-Day Horizon (2 Weeks)"
               >
@@ -864,8 +900,8 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                 onClick={() => setHorizonFilter('all')}
                 className={`px-2.5 py-1.5 rounded-lg transition-all ${
                   horizonFilter === 'all'
-                    ? 'bg-slate-800 text-white font-bold'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-card text-foreground font-bold'
+                    : 'text-muted-foreground hover:text-foreground'
                 }`}
                 title="Full Evaluation Horizon (14 Weeks)"
               >
@@ -878,7 +914,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
               <select
                 value={selectedExecId || ''}
                 onChange={(e) => setSelectedExecId(Number(e.target.value))}
-                className="bg-slate-950/80 text-slate-200 border border-slate-800 rounded-xl px-3 py-1.5 text-xs font-mono focus:outline-none focus:border-sky-500"
+                className="bg-muted/40 text-foreground border border-border rounded-xl px-3 py-1.5 text-xs font-mono focus:outline-none focus:border-sky-500"
               >
                 {executions.map(ex => (
                   <option key={ex.execution_id} value={ex.execution_id}>
@@ -895,16 +931,16 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                 fetchTrends();
                 fetchProducts();
               }}
-              className="p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 transition-colors"
+              className="p-2 rounded-xl bg-card text-foreground/85 hover:text-foreground hover:bg-muted transition-colors"
               title="Refresh Forecast Data"
             >
-              <RefreshCw className={`w-4 h-4 ${loadingTrends || loadingProducts ? 'animate-spin text-sky-400' : ''}`} />
+              <RefreshCw className={`w-4 h-4 ${loadingTrends || loadingProducts ? 'animate-spin text-primary' : ''}`} />
             </button>
           </div>
         </div>
 
         {/* Provenance and Data Boundary Banner */}
-        <div className="mt-4 pt-3 border-t border-slate-800/80 flex flex-wrap items-center justify-between text-xs text-slate-400 gap-2">
+        <div className="mt-4 pt-3 border-t border-border flex flex-wrap items-center justify-between text-xs text-muted-foreground gap-2">
           <div className="flex items-center gap-2">
             <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
             <span>
@@ -914,7 +950,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                 : 'Forward Operational Projection (Next 7–14 Days derived from active XGBoost Regressor)'}
             </span>
           </div>
-          <div className="flex items-center gap-2 font-mono text-[11px] text-slate-400">
+          <div className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
             <span>Period: {kpiData.forecastPeriodLabel}</span>
             <span>•</span>
             <span>Model: XGBoost (v1.0)</span>
@@ -923,28 +959,28 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
       </div>
 
       {/* Navigation Tabs: Business Overview vs Technical Analysis */}
-      <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+      <div className="flex items-center justify-between border-b border-border pb-2">
         <div className="flex items-center gap-2">
           <button
             onClick={() => setActiveTab('business')}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition-all ${
               activeTab === 'business'
-                ? 'bg-slate-800 text-white shadow-sm border border-slate-700'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-card text-foreground shadow-sm border border-border'
+                : 'text-muted-foreground hover:text-foreground'
             }`}
           >
-            <BarChart2 className="w-4 h-4 text-sky-400" />
+            <BarChart2 className="w-4 h-4 text-primary" />
             Business Overview
           </button>
           <button
             onClick={() => setActiveTab('technical')}
             className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold transition-all ${
               activeTab === 'technical'
-                ? 'bg-slate-800 text-white shadow-sm border border-slate-700'
-                : 'text-slate-400 hover:text-slate-200'
+                ? 'bg-card text-foreground shadow-sm border border-border'
+                : 'text-muted-foreground hover:text-foreground'
             }`}
           >
-            <Cpu className="w-4 h-4 text-emerald-400" />
+            <Cpu className="w-4 h-4 text-emerald-700" />
             Technical Analysis & ML Verification
           </button>
         </div>
@@ -952,7 +988,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
         {onNavigateInventory && (
           <button
             onClick={onNavigateInventory}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-sky-500/10 text-sky-400 border border-sky-500/20 hover:bg-sky-500/20 transition-all"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-sky-500/10 text-primary border border-sky-500/20 hover:bg-sky-500/20 transition-all"
           >
             <span>Open Replenishment Planning</span>
             <ExternalLink className="w-3.5 h-3.5" />
@@ -962,12 +998,12 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
 
       {/* ERROR BANNER */}
       {error && (
-        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center justify-between">
+        <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-destructive text-xs flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-rose-400" />
+            <AlertTriangle className="w-4 h-4 text-destructive" />
             <span>{error}</span>
           </div>
-          <button onClick={() => setError(null)} className="text-slate-400 hover:text-white">
+          <button onClick={() => setError(null)} className="text-muted-foreground hover:text-foreground">
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -975,10 +1011,10 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
 
       {/* TAB CONTENT: BUSINESS OVERVIEW */}
       {forecastMode === 'future' && (
-        <div className={`p-5 rounded-2xl border ${trendsData?.data_provenance === 'OPERATIONAL' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-200' : 'bg-amber-500/10 border-amber-500/30 text-amber-200'} space-y-2`}>
+        <div className={`p-5 rounded-2xl border ${trendsData?.data_provenance === 'OPERATIONAL' ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-800' : 'bg-amber-500/10 border-amber-500/30 text-amber-800'} space-y-2`}>
           <div className="flex items-center gap-2">
             <span className={`w-2.5 h-2.5 rounded-full ${trendsData?.data_provenance === 'OPERATIONAL' ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'}`}></span>
-            <h4 className="font-bold text-sm text-white">
+            <h4 className="font-bold text-sm text-foreground">
               {trendsData?.data_provenance === 'OPERATIONAL'
                 ? 'Operational Forward Forecasting Active'
                 : 'Awaiting Operational Forecast Runs'}
@@ -997,134 +1033,134 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
           {/* SECTION 1: DEMAND INTELLIGENCE OVERVIEW (KPI CARDS) */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             {/* KPI 1: Growing Categories */}
-            <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-sm flex flex-col justify-between">
-              <div className="flex items-center justify-between text-slate-400 text-xs">
+            <div className="bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-between">
+              <div className="flex items-center justify-between text-muted-foreground text-xs">
                 <span>Growing Categories</span>
-                <span className="p-1 rounded bg-emerald-500/10 text-emerald-400">
+                <span className="p-1 rounded bg-emerald-500/10 text-emerald-700">
                   <TrendingUp className="w-3.5 h-3.5" />
                 </span>
               </div>
               <div className="mt-2">
-                <div className="text-2xl font-bold font-mono text-emerald-400">{kpiData.growingCount}</div>
-                <div className="text-[10px] text-slate-400 mt-0.5 truncate" title={`Top: ${kpiData.topGainer}`}>
-                  Top: <strong className="text-slate-200">{kpiData.topGainer}</strong> (+{kpiData.topGainerPct}%)
+                <div className="text-2xl font-bold font-mono text-emerald-700">{kpiData.growingCount}</div>
+                <div className="text-[10px] text-muted-foreground mt-0.5 truncate" title={`Top: ${kpiData.topGainer}`}>
+                  Top: <strong className="text-foreground">{kpiData.topGainer}</strong> (+{kpiData.topGainerPct}%)
                 </div>
               </div>
             </div>
 
             {/* KPI 2: Declining Categories */}
-            <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-sm flex flex-col justify-between">
-              <div className="flex items-center justify-between text-slate-400 text-xs">
+            <div className="bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-between">
+              <div className="flex items-center justify-between text-muted-foreground text-xs">
                 <span>Declining Categories</span>
-                <span className="p-1 rounded bg-rose-500/10 text-rose-400">
+                <span className="p-1 rounded bg-rose-500/10 text-destructive">
                   <TrendingDown className="w-3.5 h-3.5" />
                 </span>
               </div>
               <div className="mt-2">
-                <div className="text-2xl font-bold font-mono text-rose-400">{kpiData.decliningCount}</div>
-                <div className="text-[10px] text-slate-400 mt-0.5 truncate" title={`Top: ${kpiData.topDecliner}`}>
-                  Top: <strong className="text-slate-200">{kpiData.topDecliner}</strong> ({kpiData.topDeclinerPct}%)
+                <div className="text-2xl font-bold font-mono text-destructive">{kpiData.decliningCount}</div>
+                <div className="text-[10px] text-muted-foreground mt-0.5 truncate" title={`Top: ${kpiData.topDecliner}`}>
+                  Top: <strong className="text-foreground">{kpiData.topDecliner}</strong> ({kpiData.topDeclinerPct}%)
                 </div>
               </div>
             </div>
 
             {/* KPI 3: High-Demand Products / Category */}
-            <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-sm flex flex-col justify-between">
-              <div className="flex items-center justify-between text-slate-400 text-xs">
+            <div className="bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-between">
+              <div className="flex items-center justify-between text-muted-foreground text-xs">
                 <span>Top Volume Category</span>
-                <span className="p-1 rounded bg-sky-500/10 text-sky-400">
+                <span className="p-1 rounded bg-sky-500/10 text-primary">
                   <BarChart2 className="w-3.5 h-3.5" />
                 </span>
               </div>
               <div className="mt-2">
-                <div className="text-2xl font-bold font-mono text-sky-400">{kpiData.highDemandVolume.toLocaleString()}</div>
-                <div className="text-[10px] text-slate-400 mt-0.5 truncate" title={kpiData.highDemandCategory}>
+                <div className="text-2xl font-bold font-mono text-primary">{kpiData.highDemandVolume.toLocaleString()}</div>
+                <div className="text-[10px] text-muted-foreground mt-0.5 truncate" title={kpiData.highDemandCategory}>
                   {kpiData.highDemandCategory.replace(/_/g, ' ')}
                 </div>
               </div>
             </div>
 
             {/* KPI 4: Potential Stockout Risks */}
-            <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-sm flex flex-col justify-between">
-              <div className="flex items-center justify-between text-slate-400 text-xs">
+            <div className="bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-between">
+              <div className="flex items-center justify-between text-muted-foreground text-xs">
                 <span>Stockout Risks</span>
-                <span className="p-1 rounded bg-amber-500/10 text-amber-400">
+                <span className="p-1 rounded bg-amber-500/10 text-amber-700">
                   <AlertTriangle className="w-3.5 h-3.5" />
                 </span>
               </div>
               <div className="mt-2">
-                <div className="text-2xl font-bold font-mono text-amber-400">{kpiData.stockoutRiskCount}</div>
-                <div className="text-[10px] text-slate-400 mt-0.5">
+                <div className="text-2xl font-bold font-mono text-amber-700">{kpiData.stockoutRiskCount}</div>
+                <div className="text-[10px] text-muted-foreground mt-0.5">
                   Stock below lead-time demand
                 </div>
               </div>
             </div>
 
             {/* KPI 5: Total Forecasted Demand */}
-            <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-sm flex flex-col justify-between">
-              <div className="flex items-center justify-between text-slate-400 text-xs">
+            <div className="bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-between">
+              <div className="flex items-center justify-between text-muted-foreground text-xs">
                 <span>Total Demand</span>
-                <span className="p-1 rounded bg-indigo-500/10 text-indigo-400">
+                <span className="p-1 rounded bg-indigo-500/10 text-primary">
                   <Package className="w-3.5 h-3.5" />
                 </span>
               </div>
               <div className="mt-2">
-                <div className="text-2xl font-bold font-mono text-white">{kpiData.totalForecastDemand.toLocaleString()}</div>
-                <div className="text-[10px] text-slate-400 mt-0.5">Physical Customer Items</div>
+                <div className="text-2xl font-bold font-mono text-foreground">{kpiData.totalForecastDemand.toLocaleString()}</div>
+                <div className="text-[10px] text-muted-foreground mt-0.5">Physical Customer Items</div>
               </div>
             </div>
 
             {/* KPI 6: Forecast Period */}
-            <div className="bg-slate-900 border border-slate-800 rounded-xl p-4 shadow-sm flex flex-col justify-between">
-              <div className="flex items-center justify-between text-slate-400 text-xs">
+            <div className="bg-card border border-border rounded-xl p-4 shadow-sm flex flex-col justify-between">
+              <div className="flex items-center justify-between text-muted-foreground text-xs">
                 <span>Forecast Horizon</span>
-                <span className="p-1 rounded bg-slate-800 text-slate-400">
+                <span className="p-1 rounded bg-card text-muted-foreground">
                   <Calendar className="w-3.5 h-3.5" />
                 </span>
               </div>
               <div className="mt-2">
-                <div className="text-sm font-bold text-slate-200 truncate">{horizonFilter === '7d' ? '7 Days' : horizonFilter === '14d' ? '14 Days' : '14 Weeks'}</div>
-                <div className="text-[10px] text-slate-400 mt-0.5 truncate">{kpiData.forecastPeriodLabel}</div>
+                <div className="text-sm font-bold text-foreground truncate">{horizonFilter === '7d' ? '7 Days' : horizonFilter === '14d' ? '14 Days' : '14 Weeks'}</div>
+                <div className="text-[10px] text-muted-foreground mt-0.5 truncate">{kpiData.forecastPeriodLabel}</div>
               </div>
             </div>
           </div>
 
           {/* SECTION 2: AUTOMATED BUSINESS INSIGHTS */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-sm space-y-3">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-800">
+          <div className="bg-card border border-border rounded-2xl p-5 shadow-sm space-y-3">
+            <div className="flex items-center justify-between pb-2 border-b border-border">
               <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-amber-400" />
-                <h3 className="text-sm font-bold text-white uppercase tracking-wider">Automated Demand Insights</h3>
+                <Sparkles className="w-4 h-4 text-amber-700" />
+                <h3 className="text-sm font-bold text-foreground uppercase tracking-wider">Automated Demand Insights</h3>
               </div>
-              <span className="text-[11px] text-slate-400 font-mono">Real ML Metrics • Evidence-Based</span>
+              <span className="text-[11px] text-muted-foreground font-mono">Real ML Metrics • Evidence-Based</span>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
               {dynamicInsights.map((ins, i) => (
-                <div key={i} className="p-3.5 bg-slate-950/60 rounded-xl border border-slate-800 flex flex-col justify-between space-y-2">
+                <div key={i} className="p-3.5 bg-muted/40 rounded-xl border border-border flex flex-col justify-between space-y-2">
                   <div className="flex items-center justify-between">
                     <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${ins.badgeColor}`}>
                       {ins.badge}
                     </span>
-                    <span className="text-[11px] font-mono font-bold text-slate-300">{ins.metric}</span>
+                    <span className="text-[11px] font-mono font-bold text-foreground/85">{ins.metric}</span>
                   </div>
-                  <p className="text-xs text-slate-300 leading-relaxed">{ins.text}</p>
+                  <p className="text-xs text-foreground/85 leading-relaxed">{ins.text}</p>
                 </div>
               ))}
             </div>
           </div>
 
           {/* SECTION 3: CATEGORY DEMAND FORECASTING (MAIN VISUALIZATION) */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-3 border-b border-slate-800">
+          <div className="bg-card border border-border rounded-2xl p-6 shadow-sm space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pb-3 border-b border-border">
               <div>
-                <h3 className="text-base font-bold text-white flex items-center gap-2">
+                <h3 className="text-base font-bold text-foreground flex items-center gap-2">
                   <span>Category Demand Forecasting</span>
-                  <span className="text-xs font-mono font-normal text-slate-400">
+                  <span className="text-xs font-mono font-normal text-muted-foreground">
                     (Solid: Forecast • Dashed: Actual Historical)
                   </span>
                 </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <p className="text-xs text-muted-foreground mt-0.5">
                   Interactive multi-category comparison. Select any category below to compare demand trajectories.
                 </p>
               </div>
@@ -1135,33 +1171,33 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                   onClick={() => setShowActuals(!showActuals)}
                   className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
                     showActuals
-                      ? 'bg-slate-800 border-slate-700 text-white'
-                      : 'bg-slate-950 border-slate-800 text-slate-500'
+                      ? 'bg-card border-border text-foreground'
+                      : 'bg-muted/40 border-border text-muted-foreground'
                   }`}
                 >
-                  {showActuals ? <Eye className="w-3.5 h-3.5 text-sky-400" /> : <EyeOff className="w-3.5 h-3.5" />}
+                  {showActuals ? <Eye className="w-3.5 h-3.5 text-primary" /> : <EyeOff className="w-3.5 h-3.5" />}
                   <span>{showActuals ? 'Actual Demand Visible' : 'Actual Demand Hidden'}</span>
                 </button>
 
-                <div className="h-4 w-[1px] bg-slate-800 hidden sm:block"></div>
+                <div className="h-4 w-[1px] bg-card hidden sm:block"></div>
 
                 <button
                   onClick={handleSelectTop5}
-                  className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-800/80 text-slate-300 hover:text-white border border-slate-700 hover:bg-slate-700 transition-all"
+                  className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-card text-foreground/85 hover:text-foreground border border-border hover:bg-muted transition-all"
                 >
                   Top 5 Demand
                 </button>
 
                 <button
                   onClick={handleSelectTop10}
-                  className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-800/80 text-slate-300 hover:text-white border border-slate-700 hover:bg-slate-700 transition-all"
+                  className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-card text-foreground/85 hover:text-foreground border border-border hover:bg-muted transition-all"
                 >
                   Top 6 Compare
                 </button>
 
                 <button
                   onClick={handleClearCategories}
-                  className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-950 text-slate-400 hover:text-slate-200 border border-slate-800 transition-all"
+                  className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-muted/40 text-muted-foreground hover:text-foreground border border-border transition-all"
                 >
                   Reset
                 </button>
@@ -1171,23 +1207,23 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
             {/* Category Selector Chips & Search */}
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-400">
+                <span className="text-muted-foreground">
                   Select Categories to Plot ({selectedCategories.length} of 6 active):
                 </span>
                 <div className="relative w-48 sm:w-64">
-                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5" />
+                  <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
                   <input
                     type="text"
                     value={categorySearch}
                     onChange={(e) => setCategorySearch(e.target.value)}
                     placeholder="Search 70 categories..."
-                    className="w-full bg-slate-950/80 border border-slate-800 rounded-lg pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                    className="w-full bg-muted/40 border border-border rounded-lg pl-8 pr-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-sky-500"
                   />
                 </div>
               </div>
 
               {/* Scrollable Chips */}
-              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto p-1 bg-slate-950/40 rounded-xl border border-slate-800/60">
+              <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto p-1 bg-muted/40 rounded-xl border border-border">
                 {trendsData?.available_categories
                   ?.filter(c =>
                     !categorySearch ||
@@ -1206,8 +1242,8 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                         style={isSelected ? { borderColor: activeColor, backgroundColor: `${activeColor}15` } : {}}
                         className={`px-2.5 py-1 rounded-lg text-xs font-medium border transition-all flex items-center gap-1.5 ${
                           isSelected
-                            ? 'text-white font-bold'
-                            : 'bg-slate-900/60 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700'
+                            ? 'text-foreground font-bold'
+                            : 'bg-card border-border text-muted-foreground hover:text-foreground hover:border-border'
                         }`}
                       >
                         <span
@@ -1224,12 +1260,12 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
             {/* Recharts Chart Area */}
             <div className="h-80 w-full pt-2">
               {loadingTrends ? (
-                <div className="h-full flex items-center justify-center text-slate-400 text-xs gap-2">
-                  <RefreshCw className="w-4 h-4 animate-spin text-sky-400" />
+                <div className="h-full flex items-center justify-center text-muted-foreground text-xs gap-2">
+                  <RefreshCw className="w-4 h-4 animate-spin text-primary" />
                   <span>Loading category forecast trajectories...</span>
                 </div>
               ) : fullChartTrends.length === 0 ? (
-                <div className="h-full flex items-center justify-center text-slate-400 text-xs">
+                <div className="h-full flex items-center justify-center text-muted-foreground text-xs">
                   No forecast observations found for this horizon.
                 </div>
               ) : (
@@ -1243,54 +1279,55 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                       <ReferenceArea
                         x1={horizonFocusArea.x1}
                         x2={horizonFocusArea.x2}
-                        fill="#38bdf8"
+                        fill="#2563eb"
                         fillOpacity={0.12}
-                        stroke="#38bdf8"
+                        stroke="#2563eb"
                         strokeOpacity={0.4}
                         strokeDasharray="3 3"
                         label={{
                           value: horizonFocusArea.label,
-                          fill: '#38bdf8',
+                          fill: '#2563eb',
                           fontSize: 10,
                           position: 'insideTopRight'
                         }}
                       />
                     )}
-                    <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.4} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                     <XAxis
                       dataKey="week_label"
-                      stroke="#94a3b8"
-                      tick={{ fill: '#94a3b8', fontSize: 11 }}
+                      stroke="#cbd5e1"
+                      tick={{ fill: '#475569', fontSize: 11 }}
                       dy={10}
                       label={{
                         value: 'Timeline (ISO Evaluation Weeks)',
                         position: 'insideBottom',
                         offset: -20,
-                        fill: '#94a3b8',
+                        fill: '#475569',
                         fontSize: 11
                       }}
                     />
                     <YAxis
-                      stroke="#94a3b8"
-                      tick={{ fill: '#94a3b8', fontSize: 11 }}
+                      stroke="#cbd5e1"
+                      tick={{ fill: '#475569', fontSize: 11 }}
                       width={65}
                       tickFormatter={(v) => `${v} u`}
                       label={{
                         value: 'Physical Demand (units/week)',
                         angle: -90,
                         position: 'insideLeft',
-                        fill: '#94a3b8',
+                        fill: '#475569',
                         fontSize: 11,
                         offset: -10
                       }}
                     />
                     <Tooltip
                       contentStyle={{
-                        backgroundColor: '#0f172a',
-                        borderColor: '#334155',
-                        borderRadius: '0.75rem',
-                        fontSize: '11px',
-                        color: '#f8fafc'
+                        backgroundColor: '#ffffff',
+                        borderColor: '#e2e8f0',
+                        borderRadius: '0.5rem',
+                        boxShadow: '0 4px 12px rgba(15, 23, 42, 0.08)',
+                        fontSize: '12px',
+                        color: '#0f172a'
                       }}
                       formatter={(val, name) => {
                         const isActual = name.endsWith('_actual');
@@ -1309,7 +1346,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                         const matchCat = trendsData?.available_categories?.find(c => c.category === rawCat);
                         const label = matchCat?.english_name ? matchCat.english_name.replace(/_/g, ' ') : rawCat;
                         return (
-                          <span className="text-xs text-slate-300 font-sans">
+                          <span className="text-xs text-foreground/85 font-sans">
                             {label} {isActual ? '(Actual)' : '(Forecast)'}
                           </span>
                         );
@@ -1356,15 +1393,15 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
           </div>
 
           {/* SECTION 4: CATEGORY PERFORMANCE RANKING */}
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-slate-800 gap-2">
+          <div className="bg-card border border-border rounded-2xl p-6 shadow-sm space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-3 border-b border-border gap-2">
               <div>
-                <h3 className="text-base font-bold text-white">Category Performance & Velocity Ranking</h3>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <h3 className="text-base font-bold text-foreground">Category Performance & Velocity Ranking</h3>
+                <p className="text-xs text-muted-foreground mt-0.5">
                   Comparative demand growth across the selected horizon. Click any category to explore associated SKU-level products.
                 </p>
               </div>
-              <span className="text-xs font-mono text-slate-400">
+              <span className="text-xs font-mono text-muted-foreground">
                 {categoryRanking.length} Categories Analyzed
               </span>
             </div>
@@ -1372,7 +1409,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
             <div className="overflow-x-auto">
               <table className="w-full text-xs text-left">
                 <thead>
-                  <tr className="text-slate-400 border-b border-slate-800">
+                  <tr className="text-muted-foreground border-b border-border">
                     <th className="pb-3 font-semibold">Category Name</th>
                     <th className="pb-3 font-semibold text-right">Horizon Demand</th>
                     <th className="pb-3 font-semibold text-right">Avg Weekly</th>
@@ -1381,44 +1418,44 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                     <th className="pb-3 font-semibold text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/50">
+                <tbody className="divide-y divide-border">
                   {categoryRanking.slice(0, 10).map((cat, i) => {
                     const isSelected = selectedCategories.includes(cat.category);
                     return (
-                      <tr key={cat.category} className="hover:bg-slate-800/40 transition-colors">
-                        <td className="py-3 font-medium text-white flex items-center gap-2">
-                          <span className="w-5 h-5 rounded-full bg-slate-800 text-slate-400 flex items-center justify-center text-[10px] font-mono">
+                      <tr key={cat.category} className="hover:bg-card transition-colors">
+                        <td className="py-3 font-medium text-foreground flex items-center gap-2">
+                          <span className="w-5 h-5 rounded-full bg-card text-muted-foreground flex items-center justify-center text-[10px] font-mono">
                             {i + 1}
                           </span>
                           <div>
-                            <div className="font-semibold text-slate-100">{cat.english_name.replace(/_/g, ' ')}</div>
-                            <div className="text-[10px] text-slate-500 font-mono">{cat.category}</div>
+                            <div className="font-semibold text-foreground">{cat.english_name.replace(/_/g, ' ')}</div>
+                            <div className="text-[10px] text-muted-foreground font-mono">{cat.category}</div>
                           </div>
                         </td>
-                        <td className="py-3 text-right font-mono font-bold text-slate-200">
+                        <td className="py-3 text-right font-mono font-bold text-foreground">
                           {cat.total_demand.toLocaleString()} units
                         </td>
-                        <td className="py-3 text-right font-mono text-slate-400">
+                        <td className="py-3 text-right font-mono text-muted-foreground">
                           {cat.avg_demand} u/wk
                         </td>
                         <td className="py-3 text-right font-mono font-bold">
                           {cat.direction === 'GROWING' && cat.pct_change !== null ? (
-                            <span className="text-emerald-400 flex items-center justify-end gap-1">
+                            <span className="text-emerald-700 flex items-center justify-end gap-1">
                               <ArrowUpRight className="w-3.5 h-3.5" />
                               +{cat.pct_change}%
                             </span>
                           ) : cat.direction === 'DECLINING' && cat.pct_change !== null ? (
-                            <span className="text-rose-400 flex items-center justify-end gap-1">
+                            <span className="text-destructive flex items-center justify-end gap-1">
                               <ArrowDownRight className="w-3.5 h-3.5" />
                               {cat.pct_change}%
                             </span>
                           ) : cat.direction === 'STABLE' && cat.pct_change !== null ? (
-                            <span className="text-slate-400 flex items-center justify-end gap-1">
+                            <span className="text-muted-foreground flex items-center justify-end gap-1">
                               <Minus className="w-3 h-3" />
                               {cat.pct_change}%
                             </span>
                           ) : (
-                            <span className="text-slate-500 font-mono flex items-center justify-end text-xs">
+                            <span className="text-muted-foreground font-mono flex items-center justify-end text-xs">
                               N/A
                             </span>
                           )}
@@ -1426,12 +1463,12 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                         <td className="py-3 text-center">
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wide border ${
                             cat.direction === 'GROWING'
-                              ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                              ? 'bg-emerald-500/10 text-emerald-700 border-emerald-500/30'
                               : cat.direction === 'DECLINING'
-                              ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                              ? 'bg-rose-500/10 text-destructive border-rose-500/30'
                               : cat.direction === 'STABLE'
-                              ? 'bg-slate-800 text-slate-400 border-slate-700'
-                              : 'bg-slate-800/60 text-slate-500 border-slate-700/60'
+                              ? 'bg-card text-muted-foreground border-border'
+                              : 'bg-card text-muted-foreground border-border'
                           }`}>
                             {cat.direction}
                           </span>
@@ -1439,7 +1476,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                         <td className="py-3 text-right">
                           <button
                             onClick={() => handleDrillCategory(cat.category)}
-                            className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-sky-500/10 text-sky-400 hover:bg-sky-500/20 border border-sky-500/20 transition-all flex items-center gap-1 ml-auto"
+                            className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-sky-500/10 text-primary hover:bg-sky-500/20 border border-sky-500/20 transition-all flex items-center gap-1 ml-auto"
                           >
                             <span>Explore SKUs</span>
                             <ChevronRight className="w-3.5 h-3.5" />
@@ -1454,14 +1491,14 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
           </div>
 
           {/* SECTION 5: PRODUCT-LEVEL DEMAND & INVENTORY EXPLORATION */}
-          <div id="product-exploration-section" className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-sm space-y-4">
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between pb-3 border-b border-slate-800 gap-3">
+          <div id="product-exploration-section" className="bg-card border border-border rounded-2xl p-6 shadow-sm space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between pb-3 border-b border-border gap-3">
               <div>
-                <h3 className="text-base font-bold text-white flex items-center gap-2">
-                  <Package className="w-4 h-4 text-sky-400" />
+                <h3 className="text-base font-bold text-foreground flex items-center gap-2">
+                  <Package className="w-4 h-4 text-primary" />
                   <span>Product-Level Demand Exploration & Stockout Risk</span>
                 </h3>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <p className="text-xs text-muted-foreground mt-0.5">
                   Inspect individual product inventory, historical sales volumes, and empirical category demand shares.
                 </p>
               </div>
@@ -1470,7 +1507,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
               <div className="flex flex-wrap items-center gap-2.5">
                 {/* Search */}
                 <div className="relative w-48 sm:w-56">
-                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-2.5" />
+                  <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-2.5" />
                   <input
                     type="text"
                     value={productSearch}
@@ -1479,7 +1516,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                       setProductPage(0);
                     }}
                     placeholder="Search SKU or Category..."
-                    className="w-full bg-slate-950/80 border border-slate-800 rounded-xl pl-8 pr-3 py-1.5 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-sky-500"
+                    className="w-full bg-muted/40 border border-border rounded-xl pl-8 pr-3 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-sky-500"
                   />
                 </div>
 
@@ -1490,7 +1527,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                     setProductsCategoryFilter(e.target.value);
                     setProductPage(0);
                   }}
-                  className="bg-slate-950/80 text-slate-200 border border-slate-800 rounded-xl px-3 py-1.5 text-xs focus:outline-none focus:border-sky-500"
+                  className="bg-muted/40 text-foreground border border-border rounded-xl px-3 py-1.5 text-xs focus:outline-none focus:border-sky-500"
                 >
                   <option value="ALL">All Categories</option>
                   {trendsData?.available_categories?.map(c => (
@@ -1507,7 +1544,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                     setProductSortBy(e.target.value);
                     setProductPage(0);
                   }}
-                  className="bg-slate-950/80 text-slate-200 border border-slate-800 rounded-xl px-3 py-1.5 text-xs focus:outline-none focus:border-sky-500"
+                  className="bg-muted/40 text-foreground border border-border rounded-xl px-3 py-1.5 text-xs focus:outline-none focus:border-sky-500"
                 >
                   <option value="demand">Sort by Sales Demand</option>
                   <option value="stock">Sort by Available Stock</option>
@@ -1522,7 +1559,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                     setProductPageSize(Number(e.target.value));
                     setProductPage(0);
                   }}
-                  className="bg-slate-950/80 text-slate-200 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs focus:outline-none focus:border-sky-500 font-mono"
+                  className="bg-muted/40 text-foreground border border-border rounded-xl px-2.5 py-1.5 text-xs focus:outline-none focus:border-sky-500 font-mono"
                 >
                   <option value="10">10 / page</option>
                   <option value="25">25 / page</option>
@@ -1532,9 +1569,9 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
             </div>
 
             {/* Invariant Disclosure Banner */}
-            <div className="bg-slate-950/50 p-3 rounded-xl border border-slate-800 text-[11px] text-slate-400 flex items-center justify-between">
+            <div className="bg-muted/40 p-3 rounded-xl border border-border text-[11px] text-muted-foreground flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <Info className="w-4 h-4 text-sky-400 shrink-0" />
+                <Info className="w-4 h-4 text-primary shrink-0" />
                 <span>
                   <strong>Product Integrity Rule:</strong> Machine learning forecasts are generated at the <strong>Category Level</strong>. Product rows display actual verified order counts and operational inventory. Estimated weekly demand reflects empirical category volume contribution without fabricating false SKU ML models.
                 </span>
@@ -1544,18 +1581,18 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
             {/* Products Table */}
             <div className="overflow-x-auto">
               {loadingProducts ? (
-                <div className="py-12 flex items-center justify-center text-slate-400 text-xs gap-2">
-                  <RefreshCw className="w-4 h-4 animate-spin text-sky-400" />
+                <div className="py-12 flex items-center justify-center text-muted-foreground text-xs gap-2">
+                  <RefreshCw className="w-4 h-4 animate-spin text-primary" />
                   <span>Loading product demand & inventory data...</span>
                 </div>
               ) : productsData?.items?.length === 0 ? (
-                <div className="py-12 text-center text-slate-400 text-xs">
+                <div className="py-12 text-center text-muted-foreground text-xs">
                   No matching products found for the selected category or search filter.
                 </div>
               ) : (
                 <table className="w-full text-xs text-left">
                   <thead>
-                    <tr className="text-slate-400 border-b border-slate-800">
+                    <tr className="text-muted-foreground border-b border-border">
                       <th className="pb-3 font-semibold">SKU Identifier</th>
                       <th className="pb-3 font-semibold">Category</th>
                       <th className="pb-3 font-semibold text-right">Historical Sales</th>
@@ -1566,10 +1603,10 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                       <th className="pb-3 font-semibold text-right">Action</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/50 font-sans">
+                  <tbody className="divide-y divide-border font-sans">
                     {productsData.items.map((prod) => (
-                      <tr key={prod.sku} className="hover:bg-slate-800/40 transition-colors">
-                        <td className="py-3 font-mono font-medium text-sky-300">
+                      <tr key={prod.sku} className="hover:bg-card transition-colors">
+                        <td className="py-3 font-mono font-medium text-primary">
                           <button
                             onClick={() => handleOpenProductDetail(prod.sku)}
                             className="hover:underline flex items-center gap-1.5 text-left"
@@ -1578,46 +1615,46 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                             <span>{prod.sku.slice(0, 10)}...</span>
                           </button>
                         </td>
-                        <td className="py-3 text-slate-300">
+                        <td className="py-3 text-foreground/85">
                           {prod.category_english ? prod.category_english.replace(/_/g, ' ') : prod.category}
                         </td>
-                        <td className="py-3 text-right font-mono font-bold text-slate-200">
+                        <td className="py-3 text-right font-mono font-bold text-foreground">
                           {prod.historical_demand_count} units
                         </td>
-                        <td className="py-3 text-right font-mono text-slate-300">
+                        <td className="py-3 text-right font-mono text-foreground/85">
                           {prod.estimated_weekly_demand} u/wk
                           {prod.historical_share_pct > 0 && (
-                            <span className="text-[10px] text-slate-500 block">
+                            <span className="text-[10px] text-muted-foreground block">
                               ({prod.historical_share_pct}% of cat)
                             </span>
                           )}
                         </td>
                         <td className="py-3 text-right font-mono font-bold">
-                          <span className={prod.available_quantity < prod.reorder_threshold ? 'text-rose-400' : 'text-slate-200'}>
+                          <span className={prod.available_quantity < prod.reorder_threshold ? 'text-destructive' : 'text-foreground'}>
                             {prod.available_quantity}
                           </span>
-                          <span className="text-[10px] text-slate-500 block">
+                          <span className="text-[10px] text-muted-foreground block">
                             (Thresh: {prod.reorder_threshold})
                           </span>
                         </td>
                         <td className="py-3 text-right font-mono">
                           {prod.stock_coverage_days < 900 ? (
-                            <span className={prod.stock_coverage_days < 7 ? 'text-rose-400 font-bold' : prod.stock_coverage_days < 14 ? 'text-amber-400' : 'text-slate-300'}>
+                            <span className={prod.stock_coverage_days < 7 ? 'text-destructive font-bold' : prod.stock_coverage_days < 14 ? 'text-amber-700' : 'text-foreground/85'}>
                               {prod.stock_coverage_days} days
                             </span>
                           ) : (
-                            <span className="text-slate-500">Ample</span>
+                            <span className="text-muted-foreground">Ample</span>
                           )}
                         </td>
                         <td className="py-3 text-center">
                           <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
                             prod.stockout_risk === 'CRITICAL_STOCKOUT'
-                              ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                              ? 'bg-rose-500/20 text-destructive border-rose-500/40'
                               : prod.stockout_risk === 'HIGH_RISK'
-                              ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                              ? 'bg-rose-500/10 text-destructive border-rose-500/30'
                               : prod.stockout_risk === 'MODERATE_RISK'
-                              ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
-                              : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                              ? 'bg-amber-500/10 text-amber-700 border-amber-500/30'
+                              : 'bg-emerald-500/10 text-emerald-700 border-emerald-500/30'
                           }`}>
                             {prod.stockout_risk.replace(/_/g, ' ')}
                           </span>
@@ -1625,7 +1662,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                         <td className="py-3 text-right">
                           <button
                             onClick={() => handleOpenProductDetail(prod.sku)}
-                            className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 transition-all"
+                            className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-card text-foreground/85 hover:text-foreground hover:bg-muted transition-all"
                           >
                             Details
                           </button>
@@ -1638,7 +1675,7 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
             </div>
 
             {/* Pagination Controls */}
-            <div className="flex flex-col sm:flex-row items-center justify-between pt-3 border-t border-slate-800 text-xs text-slate-400 gap-3">
+            <div className="flex flex-col sm:flex-row items-center justify-between pt-3 border-t border-border text-xs text-muted-foreground gap-3">
               <div>
                 Showing page <strong>{productPage + 1}</strong> of{' '}
                 <strong>{Math.ceil(productsData.total_count / productPageSize) || 1}</strong> ({productsData.total_count} products)
@@ -1647,14 +1684,14 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                 <button
                   disabled={productPage === 0 || loadingProducts}
                   onClick={() => setProductPage(prev => Math.max(0, prev - 1))}
-                  className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="px-3 py-1.5 rounded-lg bg-card text-foreground/85 hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   Previous
                 </button>
                 <button
                   disabled={(productPage + 1) * productPageSize >= productsData.total_count || loadingProducts}
                   onClick={() => setProductPage(prev => prev + 1)}
-                  className="px-3 py-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-white disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="px-3 py-1.5 rounded-lg bg-card text-foreground/85 hover:text-foreground disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   Next
                 </button>
@@ -1669,16 +1706,16 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
 
       {/* SECTION 6: INDIVIDUAL PRODUCT DETAILS MODAL */}
       {selectedProductModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm animate-fade-in">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-5">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-muted/40 backdrop-blur-sm animate-fade-in">
+          <div className="bg-card border border-border rounded-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6 shadow-2xl space-y-5">
             {/* Modal Header */}
-            <div className="flex items-start justify-between pb-4 border-b border-slate-800">
+            <div className="flex items-start justify-between pb-4 border-b border-border">
               <div>
                 <div className="flex items-center gap-2">
-                  <Package className="w-5 h-5 text-sky-400" />
-                  <h3 className="text-lg font-bold text-white">Product Demand & Stock Profile</h3>
+                  <Package className="w-5 h-5 text-primary" />
+                  <h3 className="text-lg font-bold text-foreground">Product Demand & Stock Profile</h3>
                 </div>
-                <div className="text-xs font-mono text-slate-400 mt-1 flex items-center gap-2">
+                <div className="text-xs font-mono text-muted-foreground mt-1 flex items-center gap-2">
                   <span>SKU: {selectedProductModal}</span>
                   <span>•</span>
                   <span>Category: {productDetailData?.category_english || 'Loading...'}</span>
@@ -1686,94 +1723,100 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
               </div>
               <button
                 onClick={handleCloseProductDetail}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                className="p-1.5 rounded-lg text-muted-foreground hover:text-foreground hover:bg-card"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             {loadingProductDetail ? (
-              <div className="py-16 flex items-center justify-center text-slate-400 text-xs gap-2">
-                <RefreshCw className="w-5 h-5 animate-spin text-sky-400" />
+              <div className="py-16 flex items-center justify-center text-muted-foreground text-xs gap-2">
+                <RefreshCw className="w-5 h-5 animate-spin text-primary" />
                 <span>Loading product metrics and historical timeseries...</span>
               </div>
             ) : productDetailData ? (
               <div className="space-y-5">
                 {/* 4 Stat Badges */}
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-                  <div className="bg-slate-950/60 p-3 rounded-xl border border-slate-800">
-                    <div className="text-slate-400">Available Stock</div>
-                    <div className="text-xl font-bold font-mono text-white mt-1">
+                  <div className="bg-muted/40 p-3 rounded-xl border border-border">
+                    <div className="text-muted-foreground">Available Stock</div>
+                    <div className="text-xl font-bold font-mono text-foreground mt-1">
                       {productDetailData.inventory.available_quantity} units
                     </div>
-                    <div className="text-[10px] text-slate-500">On-Hand: {productDetailData.inventory.on_hand_quantity}</div>
+                    <div className="text-[10px] text-muted-foreground">On-Hand: {productDetailData.inventory.on_hand_quantity}</div>
                   </div>
 
-                  <div className="bg-slate-950/60 p-3 rounded-xl border border-slate-800">
-                    <div className="text-slate-400">Historical Sales</div>
-                    <div className="text-xl font-bold font-mono text-sky-400 mt-1">
+                  <div className="bg-muted/40 p-3 rounded-xl border border-border">
+                    <div className="text-muted-foreground">Historical Sales</div>
+                    <div className="text-xl font-bold font-mono text-primary mt-1">
                       {productDetailData.historical_sales.total_orders} orders
                     </div>
-                    <div className="text-[10px] text-slate-500">Across {productDetailData.historical_sales.active_weeks} active weeks</div>
+                    <div className="text-[10px] text-muted-foreground">Across {productDetailData.historical_sales.active_weeks} active weeks</div>
                   </div>
 
-                  <div className="bg-slate-950/60 p-3 rounded-xl border border-slate-800">
-                    <div className="text-slate-400">Stock Coverage</div>
-                    <div className="text-xl font-bold font-mono text-emerald-400 mt-1">
+                  <div className="bg-muted/40 p-3 rounded-xl border border-border">
+                    <div className="text-muted-foreground">Stock Coverage</div>
+                    <div className="text-xl font-bold font-mono text-emerald-700 mt-1">
                       {productDetailData.stock_coverage.coverage_days < 900 ? `${productDetailData.stock_coverage.coverage_days} days` : 'Ample'}
                     </div>
-                    <div className="text-[10px] text-slate-500">Lead time: {productDetailData.supplier.lead_time_days} days</div>
+                    <div className="text-[10px] text-muted-foreground">Lead time: {productDetailData.supplier.lead_time_days} days</div>
                   </div>
 
-                  <div className="bg-slate-950/60 p-3 rounded-xl border border-slate-800">
-                    <div className="text-slate-400">Stockout Risk</div>
+                  <div className="bg-muted/40 p-3 rounded-xl border border-border">
+                    <div className="text-muted-foreground">Stockout Risk</div>
                     <div className="mt-1">
                       <span className={`px-2 py-0.5 rounded text-xs font-bold uppercase tracking-wide border ${
                         productDetailData.stockout_risk === 'CRITICAL_STOCKOUT' || productDetailData.stockout_risk === 'HIGH_RISK'
-                          ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                          ? 'bg-rose-500/20 text-destructive border-rose-500/40'
                           : productDetailData.stockout_risk === 'MODERATE_RISK'
-                          ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                          : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                          ? 'bg-amber-500/20 text-amber-700 border-amber-500/40'
+                          : 'bg-emerald-500/20 text-emerald-700 border-emerald-500/40'
                       }`}>
                         {productDetailData.stockout_risk.replace(/_/g, ' ')}
                       </span>
                     </div>
-                    <div className="text-[10px] text-slate-500 mt-1">
+                    <div className="text-[10px] text-muted-foreground mt-1">
                       {productDetailData.inventory.available_quantity < productDetailData.inventory.reorder_threshold ? 'Below Reorder Thresh' : 'Stock Sufficient'}
                     </div>
                   </div>
                 </div>
 
                 {/* Product Historical Weekly Sales Chart */}
-                <div className="bg-slate-950/60 p-4 rounded-xl border border-slate-800 space-y-2">
+                <div className="bg-muted/40 p-4 rounded-xl border border-border space-y-2">
                   <div className="flex items-center justify-between text-xs">
-                    <span className="font-bold text-slate-200">Historical Delivered Weekly Sales Series</span>
-                    <span className="text-slate-400 font-mono text-[11px]">Physical Customer Units</span>
+                    <span className="font-bold text-foreground">Historical Delivered Weekly Sales Series</span>
+                    <span className="text-muted-foreground font-mono text-[11px]">Physical Customer Units</span>
                   </div>
                   <div className="h-44 w-full">
                     {productDetailData.historical_sales.timeseries.length === 0 ? (
-                      <div className="h-full flex items-center justify-center text-slate-500 text-xs">
+                      <div className="h-full flex items-center justify-center text-muted-foreground text-xs">
                         No delivered orders recorded in Olist history for this SKU.
                       </div>
                     ) : (
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart
                           data={productDetailData.historical_sales.timeseries.slice(-16)}
-                          margin={{ top: 5, right: 10, left: 10, bottom: 20 }}
+                          margin={{ top: 10, right: 16, left: 12, bottom: 28 }}
                         >
-                          <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.3} />
+                          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
                           <XAxis
                             dataKey="week_start"
-                            stroke="#64748b"
-                            tick={{ fill: '#94a3b8', fontSize: 10 }}
+                            stroke="#cbd5e1"
+                            tick={{ fill: '#475569', fontSize: 10 }}
                             tickFormatter={(v) => v.slice(5)}
+                            label={{ value: 'Week Start (MM-DD)', position: 'insideBottom', offset: -16, fill: '#475569', fontSize: 10 }}
                           />
-                          <YAxis stroke="#64748b" tick={{ fill: '#94a3b8', fontSize: 10 }} width={35} />
+                          <YAxis
+                            stroke="#cbd5e1"
+                            tick={{ fill: '#475569', fontSize: 10 }}
+                            width={52}
+                            label={{ value: 'Units', angle: -90, position: 'insideLeft', fill: '#475569', fontSize: 10, offset: -2 }}
+                          />
                           <Tooltip
-                            contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '0.5rem', fontSize: '11px' }}
+                            contentStyle={{ backgroundColor: '#ffffff', borderColor: '#e2e8f0', borderRadius: '0.5rem', fontSize: '11px' }}
                             formatter={(v) => [`${v} units`, 'Delivered Orders']}
                           />
-                          <Bar dataKey="demand" fill="#38bdf8" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="demand" fill="#2563eb" radius={[4, 4, 0, 0]} />
                         </BarChart>
                       </ResponsiveContainer>
                     )}
@@ -1782,55 +1825,55 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
 
                 {/* Inventory & Supplier Details */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                  <div className="bg-slate-950/40 p-3.5 rounded-xl border border-slate-800 space-y-2">
-                    <div className="font-bold text-slate-300">Inventory Thresholds & Location</div>
-                    <div className="space-y-1 font-mono text-slate-400 text-[11px]">
+                  <div className="bg-muted/40 p-3.5 rounded-xl border border-border space-y-2">
+                    <div className="font-bold text-foreground/85">Inventory Thresholds & Location</div>
+                    <div className="space-y-1 font-mono text-muted-foreground text-[11px]">
                       <div className="flex justify-between">
                         <span>Warehouse:</span>
-                        <span className="text-slate-200">{productDetailData.inventory.warehouse_id}</span>
+                        <span className="text-foreground">{productDetailData.inventory.warehouse_id}</span>
                       </div>
                       <div className="flex justify-between">
                         <span>Reorder Threshold:</span>
-                        <span className="text-slate-200">{productDetailData.inventory.reorder_threshold} units</span>
+                        <span className="text-foreground">{productDetailData.inventory.reorder_threshold} units</span>
                       </div>
                       <div className="flex justify-between">
                         <span>Safety Buffer:</span>
-                        <span className="text-slate-200">{productDetailData.inventory.safety_stock_buffer} units</span>
+                        <span className="text-foreground">{productDetailData.inventory.safety_stock_buffer} units</span>
                       </div>
                       <div className="flex justify-between">
                         <span>Reserved for Orders:</span>
-                        <span className="text-slate-200">{productDetailData.inventory.reserved_quantity} units</span>
+                        <span className="text-foreground">{productDetailData.inventory.reserved_quantity} units</span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="bg-slate-950/40 p-3.5 rounded-xl border border-slate-800 space-y-2">
-                    <div className="font-bold text-slate-300">Supplier Sourcing Specifications</div>
-                    <div className="space-y-1 font-mono text-slate-400 text-[11px]">
+                  <div className="bg-muted/40 p-3.5 rounded-xl border border-border space-y-2">
+                    <div className="font-bold text-foreground/85">Supplier Sourcing Specifications</div>
+                    <div className="space-y-1 font-mono text-muted-foreground text-[11px]">
                       <div className="flex justify-between">
                         <span>Assigned Supplier:</span>
-                        <span className="text-slate-200">{productDetailData.supplier.supplier_id || 'Primary Catalog'}</span>
+                        <span className="text-foreground">{productDetailData.supplier.supplier_id || 'Primary Catalog'}</span>
                       </div>
                       <div className="flex justify-between">
                         <span>Lead Time:</span>
-                        <span className="text-slate-200">{productDetailData.supplier.lead_time_days} days ({productDetailData.supplier.lead_time_hours || 72}h)</span>
+                        <span className="text-foreground">{productDetailData.supplier.lead_time_days} days ({productDetailData.supplier.lead_time_hours || 72}h)</span>
                       </div>
                       <div className="flex justify-between">
                         <span>Min Reorder Qty:</span>
-                        <span className="text-slate-200">{productDetailData.supplier.min_reorder_quantity || 10} units</span>
+                        <span className="text-foreground">{productDetailData.supplier.min_reorder_quantity || 10} units</span>
                       </div>
                       <div className="flex justify-between">
                         <span>Unit Reorder Cost:</span>
-                        <span className="text-slate-200">${productDetailData.supplier.unit_reorder_cost || 'N/A'}</span>
+                        <span className="text-foreground">${productDetailData.supplier.unit_reorder_cost || 'N/A'}</span>
                       </div>
                     </div>
                   </div>
                 </div>
 
                 {/* Mathematical Uncertainty Disclosure */}
-                <div className="p-3 bg-slate-950/60 rounded-xl border border-slate-800 text-[11px] text-slate-400 space-y-1">
-                  <div className="font-bold text-slate-300 flex items-center gap-1.5">
-                    <Info className="w-3.5 h-3.5 text-sky-400" />
+                <div className="p-3 bg-muted/40 rounded-xl border border-border text-[11px] text-muted-foreground space-y-1">
+                  <div className="font-bold text-foreground/85 flex items-center gap-1.5">
+                    <Info className="w-3.5 h-3.5 text-primary" />
                     <span>Model Uncertainty & Granularity Transparency</span>
                   </div>
                   <p className="leading-relaxed">
@@ -1839,15 +1882,15 @@ export default function DemandForecastingWorkspace({ refreshTrigger = 0, onNavig
                 </div>
 
                 {/* Modal Footer Actions */}
-                <div className="flex items-center justify-between pt-3 border-t border-slate-800">
-                  <div className="text-xs text-slate-400">
+                <div className="flex items-center justify-between pt-3 border-t border-border">
+                  <div className="text-xs text-muted-foreground">
                     Suggested Reorder:{' '}
-                    <strong className="text-white font-mono">{productDetailData.replenishment.suggested_quantity} units</strong>
+                    <strong className="text-foreground font-mono">{productDetailData.replenishment.suggested_quantity} units</strong>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
                       onClick={handleCloseProductDetail}
-                      className="px-4 py-2 rounded-xl text-xs font-semibold bg-slate-800 text-slate-300 hover:text-white"
+                      className="px-4 py-2 rounded-xl text-xs font-semibold bg-card text-foreground/85 hover:text-foreground"
                     >
                       Close
                     </button>

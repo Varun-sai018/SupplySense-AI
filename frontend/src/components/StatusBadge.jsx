@@ -9,26 +9,26 @@ export default function StatusBadge({ status, size = 'md' }) {
 
   const normalized = String(status).toUpperCase();
 
-  let style = 'bg-slate-700 text-slate-300 border-slate-600';
-  let dotColor = 'bg-slate-400';
+  let style = 'bg-muted text-muted-foreground border-border';
+  let dotColor = 'bg-muted-foreground';
 
   if (['COMPLETED', 'READY', 'TRIGGER', 'HEALTHY', 'CONNECTED', 'DELIVERED', 'ONLINE', 'IN_STOCK', 'OPTIMAL'].includes(normalized)) {
-    style = 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20';
-    dotColor = 'bg-emerald-400';
+    style = 'bg-emerald-50 text-emerald-700 border-emerald-200';
+    dotColor = 'bg-emerald-600';
   } else if (['RUNNING', 'WAITING', 'DISPATCHED', 'IN_TRANSIT'].includes(normalized)) {
-    style = 'bg-sky-500/10 text-sky-400 border-sky-500/20';
-    dotColor = 'bg-sky-400 animate-pulse';
+    style = 'bg-primary/10 text-primary border-primary/20';
+    dotColor = 'bg-primary';
   } else if (['BLOCK', 'RETRYING', 'CONFIRMED', 'LOW_STOCK', 'DEGRADED'].includes(normalized)) {
-    style = 'bg-amber-500/10 text-amber-400 border-amber-500/20';
-    dotColor = 'bg-amber-400';
+    style = 'bg-amber-50 text-amber-800 border-amber-200';
+    dotColor = 'bg-amber-500';
   } else if (['FAILED', 'UNHEALTHY', 'DISCONNECTED', 'ERROR', 'CANCELLED', 'OFFLINE', 'OUT_OF_STOCK'].includes(normalized)) {
-    style = 'bg-rose-500/10 text-rose-400 border-rose-500/20';
-    dotColor = 'bg-rose-400';
+    style = 'bg-destructive/10 text-destructive border-destructive/20';
+    dotColor = 'bg-destructive';
   }
 
   const sizeClasses = size === 'sm' 
-    ? 'px-2 py-0.5 text-xs' 
-    : 'px-2.5 py-1 text-xs font-medium';
+    ? 'px-2 py-0.5 text-[11px] font-medium' 
+    : 'px-2.5 py-0.5 text-xs font-medium';
 
   return (
     <span className={`inline-flex items-center gap-1.5 rounded-full border ${sizeClasses} ${style}`}>
