@@ -580,6 +580,50 @@ def _compute_product_category_intelligence(connection=None) -> Dict[str, Any]:
             ORDER BY total_gmv DESC
         """)
         rows = cur.fetchall() or []
+
+        # Top 10 revenue-generating SKUs
+        cur.execute("""
+            SELECT
+                i.product_id AS sku,
+                COALESCE(t.product_category_name_english, p.product_category_name, 'unknown') AS category,
+                COUNT(i.order_item_id) AS units_sold,
+                ROUND(SUM(i.price), 2) AS total_revenue,
+                ROUND(AVG(i.price), 2) AS avg_price
+            FROM olist_order_items i
+            JOIN olist_products p ON i.product_id = p.product_id
+            LEFT JOIN product_category_name_translation t ON p.product_category_name = t.product_category_name
+            GROUP BY i.product_id, category
+            ORDER BY total_revenue DESC
+            LIMIT 10
+        """)
+        sku_rows = cur.fetchall() or []
+
+        # Catalog price tier distribution based on average item unit price per SKU
+        cur.execute("""
+            SELECT
+                CASE
+                    WHEN avg_p < 50 THEN '< R$ 50'
+                    WHEN avg_p < 100 THEN 'R$ 50–100'
+                    WHEN avg_p < 250 THEN 'R$ 100–250'
+                    WHEN avg_p < 500 THEN 'R$ 250–500'
+                    ELSE '> R$ 500'
+                END AS tier,
+                COUNT(*) AS sku_count
+            FROM (
+                SELECT product_id, AVG(price) AS avg_p
+                FROM olist_order_items
+                GROUP BY product_id
+            ) priced
+            GROUP BY tier
+        """)
+        tier_rows = cur.fetchall() or []
+
+        cur.execute("SELECT COUNT(*) AS cnt FROM olist_products")
+        sku_cnt_row = cur.fetchone() or {}
+        cur.execute("SELECT COUNT(*) AS cnt FROM olist_orders")
+        ord_cnt_row = cur.fetchone() or {}
+        cur.execute("SELECT COUNT(*) AS total_sellers, COUNT(DISTINCT seller_state) AS seller_states FROM olist_sellers")
+        seller_row = cur.fetchone() or {}
         cur.close()
 
         ranked_categories = []
@@ -604,17 +648,65 @@ def _compute_product_category_intelligence(connection=None) -> Dict[str, Any]:
 
         top_10 = ranked_categories[:10]
         bottom_5 = ranked_categories[-5:] if len(ranked_categories) >= 5 else []
+        total_gmv = round(sum(c["total_gmv"] for c in ranked_categories), 2)
+        top10_gmv = round(sum(c["total_gmv"] for c in top_10), 2)
+        top10_share_pct = round((top10_gmv / total_gmv) * 100, 1) if total_gmv > 0 else 0.0
+
+        top_skus_by_revenue = []
+        for idx, sr in enumerate(sku_rows, start=1):
+            sku_id = sr.get("sku") or ""
+            rev = float(sr.get("total_revenue", 0.0))
+            top_skus_by_revenue.append({
+                "rank": idx,
+                "sku": sku_id,
+                "skuLabel": sku_id[:8],
+                "category": str(sr.get("category") or "unknown").replace("_", " ").title(),
+                "units_sold": int(sr.get("units_sold", 0)),
+                "total_revenue": rev,
+                "formatted_revenue": f"R$ {rev:,.2f}",
+                "avg_price": float(sr.get("avg_price", 0.0)),
+            })
+
+        tier_meta = [
+            ("< R$ 50", "Budget Entry"),
+            ("R$ 50–100", "Mass Market"),
+            ("R$ 100–250", "Mid-Tier"),
+            ("R$ 250–500", "Premium"),
+            ("> R$ 500", "High Value / Tech"),
+        ]
+        tier_map = {tr.get("tier"): int(tr.get("sku_count", 0)) for tr in tier_rows}
+        total_priced_skus = sum(tier_map.values())
+        price_tiers = [
+            {
+                "tier": tier_key,
+                "label": tier_label,
+                "count": tier_map.get(tier_key, 0),
+                "pct": f"{(tier_map.get(tier_key, 0) / total_priced_skus * 100):.1f}%" if total_priced_skus > 0 else "0.0%",
+            }
+            for tier_key, tier_label in tier_meta
+        ]
 
         return {
             "status": "success",
             "total_categories": len(ranked_categories),
+            "total_skus": int(sku_cnt_row.get("cnt", 0)),
+            "total_orders": int(ord_cnt_row.get("cnt", 0)),
+            "total_sellers": int(seller_row.get("total_sellers", 0)),
+            "seller_states": int(seller_row.get("seller_states", 0)),
+            "total_gmv": total_gmv,
+            "formatted_total_gmv": f"R$ {total_gmv:,.2f}",
+            "top10_gmv": top10_gmv,
+            "formatted_top10_gmv": f"R$ {top10_gmv:,.2f}",
+            "top10_share_pct": top10_share_pct,
             "top_categories_by_gmv": top_10,
             "bottom_categories_by_gmv": bottom_5,
             "ranked_categories": ranked_categories,
+            "top_skus_by_revenue": top_skus_by_revenue,
+            "price_tiers": price_tiers,
             "provenance": {
-                "source": "olist_order_items, olist_products, product_category_name_translation",
+                "source": "olist_order_items, olist_products, product_category_name_translation, olist_orders, olist_sellers",
                 "classification": "HISTORICAL",
-                "description": "Real historical revenue and unit counts across Brazilian e-commerce categories."
+                "description": "Real historical revenue, SKU distributions, and unit counts across Brazilian e-commerce entities."
             }
         }
     except Exception as e:
@@ -623,9 +715,20 @@ def _compute_product_category_intelligence(connection=None) -> Dict[str, Any]:
             "status": "error",
             "error": str(e),
             "total_categories": 0,
+            "total_skus": 0,
+            "total_orders": 0,
+            "total_sellers": 0,
+            "seller_states": 0,
+            "total_gmv": 0.0,
+            "formatted_total_gmv": "R$ 0.00",
+            "top10_gmv": 0.0,
+            "formatted_top10_gmv": "R$ 0.00",
+            "top10_share_pct": 0.0,
             "top_categories_by_gmv": [],
             "bottom_categories_by_gmv": [],
             "ranked_categories": [],
+            "top_skus_by_revenue": [],
+            "price_tiers": [],
             "provenance": {"classification": "HISTORICAL", "source": "unavailable"}
         }
     finally:

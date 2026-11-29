@@ -38,10 +38,10 @@ class TestCDCAdapter(unittest.TestCase):
 
     def test_table_to_dataset_mapping(self):
         """1. Verify expected table-to-dataset mapping dictionary."""
-        self.assertEqual(TABLE_TO_DATASET_MAP["olist_orders"], "Orders")
-        self.assertEqual(TABLE_TO_DATASET_MAP["olist_products"], "Products")
-        self.assertEqual(TABLE_TO_DATASET_MAP["olist_sellers"], "Sellers")
-        self.assertEqual(TABLE_TO_DATASET_MAP["olist_order_items"], "Order Items")
+        self.assertEqual(TABLE_TO_DATASET_MAP["olist_orders"], "Olist_Orders")
+        self.assertEqual(TABLE_TO_DATASET_MAP["olist_order_items"], "Olist_Order_Items")
+        self.assertEqual(TABLE_TO_DATASET_MAP["olist_order_payments"], "Olist_Payments")
+        self.assertEqual(len(TABLE_TO_DATASET_MAP), 3)
 
     def test_normalize_cdc_record_insert(self):
         """2. Normalize standard Debezium insert event (op: 'c')."""
@@ -67,7 +67,7 @@ class TestCDCAdapter(unittest.TestCase):
         result = normalize_cdc_record(payload)
         self.assertIsNotNone(result)
         self.assertEqual(result["table_name"], "olist_orders")
-        self.assertEqual(result["dataset_name"], "Orders")
+        self.assertEqual(result["dataset_name"], "Olist_Orders")
         self.assertEqual(result["op"], "c")
         self.assertEqual(result["after"]["order_id"], "ord_12345")
         self.assertIsNone(result["before"])
@@ -75,34 +75,34 @@ class TestCDCAdapter(unittest.TestCase):
     def test_normalize_cdc_record_update(self):
         """3. Normalize Debezium update event (op: 'u')."""
         payload = {
-            "before": {"product_id": "prod_1", "product_category_name": "auto"},
-            "after": {"product_id": "prod_1", "product_category_name": "automotivo"},
-            "source": {"table": "olist_products", "db": "supplysense"},
+            "before": {"order_id": "ord_1", "price": 50.0},
+            "after": {"order_id": "ord_1", "price": 75.0},
+            "source": {"table": "olist_order_items", "db": "supplysense"},
             "op": OP_UPDATE,
             "ts_ms": 1727582000000
         }
 
         result = normalize_cdc_record(payload)
         self.assertIsNotNone(result)
-        self.assertEqual(result["table_name"], "olist_products")
-        self.assertEqual(result["dataset_name"], "Products")
+        self.assertEqual(result["table_name"], "olist_order_items")
+        self.assertEqual(result["dataset_name"], "Olist_Order_Items")
         self.assertEqual(result["op"], "u")
-        self.assertEqual(result["after"]["product_category_name"], "automotivo")
-        self.assertEqual(result["before"]["product_category_name"], "auto")
+        self.assertEqual(result["after"]["price"], 75.0)
+        self.assertEqual(result["before"]["price"], 50.0)
 
     def test_normalize_cdc_record_delete(self):
         """4. Normalize Debezium delete event (op: 'd')."""
         payload = {
-            "before": {"seller_id": "sell_99"},
+            "before": {"order_id": "ord_99", "payment_type": "boleto"},
             "after": None,
-            "source": {"table": "olist_sellers"},
+            "source": {"table": "olist_order_payments"},
             "op": OP_DELETE
         }
 
         result = normalize_cdc_record(payload)
         self.assertIsNotNone(result)
-        self.assertEqual(result["table_name"], "olist_sellers")
-        self.assertEqual(result["dataset_name"], "Sellers")
+        self.assertEqual(result["table_name"], "olist_order_payments")
+        self.assertEqual(result["dataset_name"], "Olist_Payments")
         self.assertEqual(result["op"], "d")
         self.assertIsNone(result["after"])
 
@@ -117,7 +117,7 @@ class TestCDCAdapter(unittest.TestCase):
         result = normalize_cdc_record(payload, topic=topic)
         self.assertIsNotNone(result)
         self.assertEqual(result["table_name"], "olist_order_items")
-        self.assertEqual(result["dataset_name"], "Order Items")
+        self.assertEqual(result["dataset_name"], "Olist_Order_Items")
 
     def test_normalize_cdc_record_unmapped_table_returns_none(self):
         """6. Unmapped tables return None."""
@@ -149,7 +149,7 @@ class TestCDCAdapter(unittest.TestCase):
 
         normalized = {
             "table_name": "olist_orders",
-            "dataset_name": "Orders",
+            "dataset_name": "Olist_Orders",
             "op": "c",
             "after": {"order_id": "1"},
             "before": None
@@ -176,7 +176,7 @@ class TestCDCAdapter(unittest.TestCase):
         sent_topic = mock_producer.send.call_args[0][0]
         sent_value = mock_producer.send.call_args[1]["value"]
         self.assertEqual(sent_topic, "dataset-events")
-        self.assertEqual(sent_value["dataset_name"], "Orders")
+        self.assertEqual(sent_value["dataset_name"], "Olist_Orders")
         self.assertEqual(sent_value["dataset_version"], 11)
         self.assertEqual(sent_value["source"], "DEBEZIUM_CDC")
 
@@ -185,8 +185,8 @@ class TestCDCAdapter(unittest.TestCase):
         self.mock_cursor.execute.side_effect = Exception("DB Connection Lost")
 
         normalized = {
-            "table_name": "olist_products",
-            "dataset_name": "Products",
+            "table_name": "olist_order_items",
+            "dataset_name": "Olist_Order_Items",
             "op": "c"
         }
 
@@ -299,14 +299,14 @@ class TestCDCAdapter(unittest.TestCase):
         self.mock_cursor.fetchone.return_value = {
             "event_id": 777,
             "dataset_id": 1,
-            "dataset_name": "Orders",
+            "dataset_name": "Olist_Orders",
             "dataset_version": 5,
             "event_status": "PUBLISHED"
         }
 
         normalized = {
             "table_name": "olist_orders",
-            "dataset_name": "Orders",
+            "dataset_name": "Olist_Orders",
             "op": "c",
             "source_file": "mysql-bin.000001",
             "source_pos": 100,
@@ -336,7 +336,7 @@ class TestCDCAdapter(unittest.TestCase):
         self.mock_cursor.fetchone.side_effect = [
             None, # Deduplication check
             {"dataset_id": 1, "current_version": 10, "row_count": 500, "status": "READY"}, # metadata
-            {"event_id": 999, "dataset_id": 1, "dataset_name": "Orders", "dataset_version": 11} # dup fetch
+            {"event_id": 999, "dataset_id": 1, "dataset_name": "Olist_Orders", "dataset_version": 11} # dup fetch
         ]
         self.mock_cursor.execute.side_effect = [
             None, # Dedup select
@@ -347,7 +347,7 @@ class TestCDCAdapter(unittest.TestCase):
 
         normalized = {
             "table_name": "olist_orders",
-            "dataset_name": "Orders",
+            "dataset_name": "Olist_Orders",
             "op": "c",
             "source_file": "mysql-bin.000001",
             "source_pos": 100,

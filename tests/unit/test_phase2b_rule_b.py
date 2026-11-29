@@ -610,7 +610,18 @@ class TestRuleBMysql(unittest.TestCase):
         """Clean up only test-created rows."""
         try:
             cur = cls.conn.cursor()
+            exec_ids = set()
+            dec_ids = set()
             for sku in cls._created_skus:
+                cur.execute(
+                    "SELECT execution_id, decision_id FROM business_rule_actions WHERE payload LIKE %s",
+                    (f'%{sku}%',),
+                )
+                for row in cur.fetchall():
+                    if row.get("execution_id"):
+                        exec_ids.add(row["execution_id"])
+                    if row.get("decision_id"):
+                        dec_ids.add(row["decision_id"])
                 cur.execute(
                     "DELETE FROM replenishment_orders WHERE sku = %s", (sku,)
                 )
@@ -624,6 +635,12 @@ class TestRuleBMysql(unittest.TestCase):
                 cur.execute(
                     "DELETE FROM supplier_catalog_availability WHERE sku = %s", (sku,)
                 )
+            if exec_ids:
+                fmt = ','.join(['%s'] * len(exec_ids))
+                cur.execute(f"DELETE FROM pipeline_executions WHERE execution_id IN ({fmt})", tuple(exec_ids))
+            if dec_ids:
+                fmt = ','.join(['%s'] * len(dec_ids))
+                cur.execute(f"DELETE FROM pipeline_decisions WHERE decision_id IN ({fmt})", tuple(dec_ids))
             cls.conn.commit()
         except Exception:
             cls.conn.rollback()

@@ -142,6 +142,38 @@ async def background_automatic_simulation_worker():
             await asyncio.sleep(2.0)
 
 
+async def background_self_healing_worker():
+    """
+    Periodic self-healing worker (Layer 4):
+    Reaps stale timed-out RUNNING executions and dispatches eligible FAILED retries.
+    """
+    logger.info("Automatic self-healing (reaper & retry) background worker started.")
+    loop = asyncio.get_running_loop()
+    import importlib
+    reaper_mod = importlib.import_module("services.pipeline-runner.reaper")
+    retry_mod = importlib.import_module("services.pipeline-runner.retry_service")
+    interval = float(os.getenv("SELF_HEALING_INTERVAL_SECONDS", "60.0"))
+
+    while not _shutdown_event.is_set():
+        try:
+            await asyncio.sleep(interval)
+            if _shutdown_event.is_set():
+                break
+            reap_stats = await loop.run_in_executor(_worker_executor, reaper_mod.reap_stale_executions)
+            if reap_stats and reap_stats.get("reconciled", 0) > 0:
+                logger.info(f"Self-healing reaper reconciled {reap_stats['reconciled']} stale execution(s).")
+            retry_res = await loop.run_in_executor(_worker_executor, retry_mod.process_retry_candidates, 5)
+            if retry_res:
+                logger.info(f"Self-healing retry sweep processed {len(retry_res)} candidate(s).")
+        except (asyncio.CancelledError, GeneratorExit):
+            break
+        except Exception as heal_err:
+            if _shutdown_event.is_set():
+                break
+            logger.debug(f"Self-healing worker error: {heal_err}")
+            await asyncio.sleep(5.0)
+
+
 @app.on_event("startup")
 async def startup_event():
     """Registers the active asyncio event loop with EventHub and starts background workers."""
@@ -152,6 +184,7 @@ async def startup_event():
     _background_tasks.append(asyncio.create_task(cross_process_event_poller()))
     _background_tasks.append(asyncio.create_task(background_dependency_engine_poller()))
     _background_tasks.append(asyncio.create_task(background_automatic_simulation_worker()))
+    _background_tasks.append(asyncio.create_task(background_self_healing_worker()))
 
 
 @app.on_event("shutdown")
@@ -335,6 +368,21 @@ def get_dependencies():
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to retrieve dependency statuses"
+        )
+
+
+@app.get("/api/observability/dependencies/rules")
+def get_dependency_business_rules():
+    """
+    Returns configured business rule AST definitions and active backend thresholds (Rules A, B, C).
+    """
+    try:
+        return service.get_configured_business_rules()
+    except Exception as e:
+        logger.error(f"Error fetching configured business rules: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to retrieve configured business rules"
         )
 
 

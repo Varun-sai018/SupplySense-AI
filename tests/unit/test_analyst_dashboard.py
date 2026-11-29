@@ -489,6 +489,37 @@ class TestAnalystEndpoint(unittest.TestCase):
         data = response.json()
         self.assertIsNone(data['financial']['net_profit'])
 
+    def test_product_intelligence_and_rules_endpoints(self):
+        """Product category intelligence includes real SKU/tier metrics and rules endpoint returns A/B/C."""
+        from services.observability.analyst_service import _compute_product_category_intelligence
+        cursor = _make_cursor(
+            fetchone_rows=[
+                _row(cnt=32951),
+                _row(cnt=99441),
+                _row(total_sellers=3095, seller_states=27),
+            ],
+            fetchall_rows=[
+                [_row(category_name='health_beauty', raw_category='beleza_saude', items_sold=100, total_gmv=5000.0, avg_item_price=50.0)],
+                [_row(sku='sku1234567890', category='health_beauty', units_sold=10, total_revenue=1200.0, avg_price=120.0)],
+                [_row(tier='< R$ 50', sku_count=10), _row(tier='R$ 100–250', sku_count=5)],
+            ]
+        )
+        conn = _make_conn(cursor)
+        prod_res = _compute_product_category_intelligence(connection=conn)
+        self.assertEqual(prod_res['status'], 'success')
+        self.assertEqual(prod_res['total_skus'], 32951)
+        self.assertEqual(prod_res['total_gmv'], 5000.0)
+        self.assertEqual(len(prod_res['top_skus_by_revenue']), 1)
+        self.assertEqual(prod_res['price_tiers'][0]['count'], 10)
+        self.assertEqual(prod_res['price_tiers'][2]['count'], 5)
+
+        client = self._get_client()
+        rules_res = client.get('/api/observability/dependencies/rules')
+        self.assertEqual(rules_res.status_code, 200)
+        rules = rules_res.json()
+        self.assertEqual(len(rules), 3)
+        self.assertEqual([r['id'] for r in rules], ['rule_a', 'rule_b', 'rule_c'])
+
 
 if __name__ == '__main__':
     unittest.main()

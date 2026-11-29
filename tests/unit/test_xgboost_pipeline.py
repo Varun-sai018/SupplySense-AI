@@ -7,6 +7,7 @@ import os
 import sys
 import unittest
 import tempfile
+import shutil
 import json
 import pandas as pd
 import numpy as np
@@ -47,11 +48,17 @@ class TestXGBoostPipeline(unittest.TestCase):
         grid = create_continuous_grid(raw_df)
         feat = engineer_lag_and_rolling_features(grid)
         self.synthetic_features, _ = encode_categories(feat, train_end_date='2017-05-01')
+        self.temp_dir = tempfile.mkdtemp(prefix="test_xgb_isolated_")
+
+    def tearDown(self):
+        if os.path.exists(self.temp_dir):
+            shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def test_xgb_001_model_training_and_inference_shape(self):
         """1. Model trains without error and produces predictions with matching dimensions."""
         result = train_and_evaluate_xgboost(
             features_df=self.synthetic_features,
+            output_dir=self.temp_dir,
             n_estimators=20,
             learning_rate=0.1,
             max_depth=3,
@@ -80,6 +87,7 @@ class TestXGBoostPipeline(unittest.TestCase):
         """2. Serialized model, prediction CSVs, and comparison JSON files are generated on disk."""
         result = train_and_evaluate_xgboost(
             features_df=self.synthetic_features,
+            output_dir=self.temp_dir,
             n_estimators=10,
             early_stopping_rounds=5
         )

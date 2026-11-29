@@ -1109,7 +1109,15 @@ def get_recent_decisions(
                 d.required_count, d.ready_count, d.total_required, d.reason, d.triggered_at, d.created_at,
                 CASE
                     WHEN d.pipeline_name LIKE %s OR e.pipeline_name LIKE %s THEN 'SIMULATED'
-                    WHEN d.pipeline_name IN ('Demand Forecast Pipeline', 'Inventory Reorder Pipeline') 
+                    WHEN d.pipeline_name IN (
+                        'Demand Forecast Pipeline',
+                        'Inventory Reorder Pipeline',
+                        'Olist Core Forecast Pipeline',
+                        'Olist Regional Dispatch Pipeline',
+                        'Olist Payment Settlement Pipeline',
+                        'Operational Demand Feature Pipeline',
+                        'Operational Demand Forecast Pipeline'
+                    )
                          OR e.orchestrator = 'AIRFLOW' 
                          OR e.airflow_dag_id IS NOT NULL 
                          OR a.action_id IS NOT NULL 
@@ -2553,7 +2561,8 @@ def get_latest_completed_forecast_execution_id(connection=None) -> Optional[int]
         cur.execute("""
             SELECT p.execution_id
             FROM pipeline_executions p
-            WHERE p.pipeline_name = 'Demand Forecast Pipeline' AND p.status = 'COMPLETED'
+            WHERE p.pipeline_name IN ('Demand Forecast Pipeline', 'Olist Core Forecast Pipeline')
+              AND p.status = 'COMPLETED'
             ORDER BY p.execution_id DESC
             LIMIT 1
         """)

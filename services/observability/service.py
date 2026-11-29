@@ -476,6 +476,70 @@ def get_dependency_status(connection=None) -> List[Dict[str, Any]]:
     return results
 
 
+def get_configured_business_rules() -> List[Dict[str, Any]]:
+    """
+    Returns live configured business rule specifications directly from the
+    backend dependency-engine rule modules so UI documentation never drifts
+    from runtime evaluation thresholds.
+    """
+    from services.dependency_engine.rules import (
+        rule_cart_abandonment as rule_a,
+        rule_inventory_reorder as rule_b,
+        rule_payment_spike as rule_c,
+    )
+
+    peak_window = (
+        f"{rule_a.DEFAULT_PEAK_START_HOUR:02d}:00 - "
+        f"{rule_a.DEFAULT_PEAK_END_HOUR:02d}:00 ({rule_a.DEFAULT_TIMEZONE})"
+    )
+    pct_threshold = int(round(rule_c.SUCCESS_THRESHOLD * 100))
+
+    return [
+        {
+            "id": "rule_a",
+            "rule_id": rule_a.RULE_ID,
+            "name": "Rule A: High-Velocity Cart Abandonment Engine",
+            "event_topics": ["CART_ABANDONMENT", "CART_DROP_OFF"],
+            "condition_type": "EXPRESSION / AST",
+            "ast_expression": "AND(dropoff_rate > 0.25, peak_hour == true)",
+            "evaluation_scope": (
+                f"Rolling 5-minute session dropoff rate (>25%) within configured peak hours: "
+                f"{peak_window}; cooldown {rule_a.DEFAULT_COOLDOWN_SECONDS}s"
+            ),
+            "action": "Dispatches customer re-engagement marketing webhook with cooldown suppression",
+            "target_pipeline": "Rule A: High-Velocity Cart Abandonment Engine",
+            "color": "emerald",
+        },
+        {
+            "id": "rule_b",
+            "rule_id": rule_b.RULE_ID,
+            "name": f"Rule B: Automated {rule_b.PIPELINE_NAME}",
+            "event_topics": ["INVENTORY_REORDER", "INVENTORY_CHECK"],
+            "condition_type": "QUORUM / AST",
+            "ast_expression": "AND(available_quantity < reorder_threshold, supplier_status == 'Online', pending_orders == 0)",
+            "evaluation_scope": "Operational inventory stock vs per-SKU safe threshold + active supplier status & deduplication",
+            "action": f"Places replenishment order via supplier API and executes {rule_b.PIPELINE_NAME}",
+            "target_pipeline": rule_b.PIPELINE_NAME,
+            "color": "sky",
+        },
+        {
+            "id": "rule_c",
+            "rule_id": rule_c.RULE_ID,
+            "name": "Rule C: Payment Failure Spike Detection",
+            "event_topics": ["PAYMENT_SPIKE", "PAYMENT_FAILURE_SPIKE"],
+            "condition_type": "EXPRESSION / AST",
+            "ast_expression": f"success_rate < {rule_c.SUCCESS_THRESHOLD:.2f} (rolling {rule_c.WINDOW_SIZE} tx window)",
+            "evaluation_scope": (
+                f"Rolling {rule_c.WINDOW_SIZE}-transaction window triggering alert below {pct_threshold}% "
+                "success rate with automatic recovery resolution"
+            ),
+            "action": "Creates and auto-resolves payment incident alert without spurious pipeline runs",
+            "target_pipeline": "Rule C: Payment Failure Spike Detection",
+            "color": "amber",
+        },
+    ]
+
+
 def get_dependency_decisions(
     limit: int = 50,
     offset: int = 0,
@@ -581,6 +645,7 @@ def get_forecast_status(limit: int = 20, connection=None) -> List[Dict[str, Any]
     rows = repository.get_forecast_summaries(limit=safe_limit, connection=connection)
     results = []
     for r in rows:
+        comp_path = os.path.join(REPO_ROOT, "ml", "results", "executions", str(r["execution_id"]), "model_comparison.json")
         results.append({
             "execution_id": r["execution_id"],
             "pipeline_name": r["pipeline_name"],
@@ -593,7 +658,8 @@ def get_forecast_status(limit: int = 20, connection=None) -> List[Dict[str, Any]
             "average_predicted_demand": round(float(r["avg_predicted_demand"]), 4) if r["avg_predicted_demand"] is not None else None,
             "created_at": _format_datetime(r["created_at"]),
             "output_location": r.get("output_location"),
-            "data_provenance": r.get("data_provenance", "HISTORICAL")
+            "data_provenance": r.get("data_provenance", "HISTORICAL"),
+            "has_benchmark": os.path.isfile(comp_path),
         })
     return results
 
