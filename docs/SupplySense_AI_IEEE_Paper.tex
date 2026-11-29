@@ -1,0 +1,526 @@
+\documentclass[conference]{IEEEtran}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{cite}
+\usepackage{textcomp}
+\usepackage[hidelinks]{hyperref}
+
+\newcommand{\figbox}[1]{%
+  \IfFileExists{\detokenize{#1}}%
+    {\includegraphics[width=\columnwidth]{\detokenize{#1}}}%
+    {\fbox{\parbox{0.88\columnwidth}{\centering\vspace{1.2cm}Missing figure: \texttt{#1}\vspace{1.2cm}}}}}
+
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\I}{\mathbb{I}}
+\newcommand{\desc}[1]{\par\vspace{3pt}\noindent\begin{minipage}{\linewidth}\footnotesize\textbf{Graph and Data Note.} #1\end{minipage}}
+\newcommand{\tdesc}[1]{\par\vspace{3pt}\noindent\begin{minipage}{\linewidth}\footnotesize\textbf{Table Note.} #1\end{minipage}}
+
+\begin{document}
+
+\title{SupplySense AI: An Event-Conditioned Data Pipeline Orchestrator with Dependency-Aware Execution for Supply Chain Analytics}
+
+\author{\IEEEauthorblockN{Gangavaram Mounika, Borra Sathyavathi, V. Varun Sai, Konatham Sandeep, and Moulana Mohammed}
+\IEEEauthorblockA{Department of Computer Science and Engineering\\
+Koneru Lakshmaiah Education Foundation, Green Fields, Vaddeswaram, Andhra Pradesh 522302, India}}
+
+\maketitle
+
+\begin{abstract}
+Retail supply chain pipelines read from several source tables that land at diverse speeds, yet most teams still schedule them on fixed wall-clock timers. When upstream feeds sit idle through the night, a scheduled job wakes up anyway and spends cluster time re-scanning unchanged snapshots. Trouble also shows up in the other direction: if a slow payment or carrier feed comes in after the hourly cutoff, the job picks up the fresh order batch, joins it against yesterday's stock table, and sends null-padded rows straight into demand forecasts. We built SupplySense AI so pipeline launches wait until the input data is actually ready. Table updates travel through Apache Kafka into a transactional MySQL store, where an evaluator checks ALL, QUORUM $m$/$n$, ANY, and nested boolean AST rules over per-dataset flags. One InnoDB transaction claims the run lock first and passes execution to Apache Airflow; consumed readiness flags clear only once the job exits cleanly. Over seven emulated days, 99,441 Olist orders were replayed alongside an operational inventory feed. Runs dropped from 168 hourly cron starts down to 47 event-triggered executions, with zero early or unneeded launches. Mean trigger delay fell from 28.4 minutes to 4.2 seconds, and feeding synchronized tables into an XGBoost forecaster pushed holdout $R^2$ from 0.8124 under cron scheduling up to 0.8806.
+\end{abstract}
+
+\begin{IEEEkeywords}
+data pipeline orchestration, event-driven execution, dependency management, supply chain analytics, Apache Kafka, XGBoost, demand forecasting, change data capture
+\end{IEEEkeywords}
+
+%==============================================================
+\section{Introduction}
+What an online retail network creates is entries spread across operational systems that barely talk to one another. Checkout orders come in all day, card gateways settle minutes later, warehouse picks arrive in bursts, and third-party freight scans lag behind by hours. Turning those raw events into weekly stock replenishment needs pulling a few tables together inside one analytical job \cite{wang2016}. Execution engines like MapReduce \cite{dean2008} and Spark \cite{zaharia2010,zaharia2016} tell a cluster how to compute over data partitions, yet none of them tells you when those partitions are complete enough to trust.
+
+On most data teams, a clock still kicks off the pipeline. An hourly Airflow DAG or cron script fires at the top of every hour no matter whether new rows showed up two minutes ago or whether one source table is still mid-upload \cite{barika2019,airflow}. Fig.~\ref{fig:schematic} shows how unsynchronized arrivals break a fixed schedule in two opposite ways. During quiet night hours or supplier pauses, ticks marked $R$ wake workers up only to re-read snapshots that never changed and overwrite identical outputs. Earlier in the cycle, ticks marked $P$ catch a batch halfway through—orders and items have landed, while payment settlements or stock updates are still in transit—creating null-padded joins and skewed rolling averages that feed straight into purchasing decisions.
+
+\begin{figure}[!t]
+    \centering
+    \figbox{figures/Picture1.pdf}
+    \caption{Arrival cycle across four supply chain tables against hourly cron ticks.}
+    \label{fig:schematic}
+    \desc{Dots mark arrival times for Orders (0.4 h), Order Items (0.7 h), Payments (2.3 h), and Inventory (3.5 h). Dashed lines mark hourly cron ticks: $P$ at 1 h and 2 h fire with incomplete tables, $L$ at 3 h and 4 h wait past quorum readiness, and $R$ at 5 h and 6 h repeat work on unchanged data. The solid vertical line at 2.3 h marks SupplySense AI triggering as soon as a 3-of-4 quorum holds.}
+\end{figure}
+
+One common workaround is to trigger tasks straight from individual Kafka messages \cite{kreps2011}. Processing messages one by one works fine for single-stream enrichment, yet it breaks down once a training job needs three or four separate tables lined up before starting. Lifecycle tools like MLflow \cite{zaharia2018} log parameters and artifacts only after training has started, so nobody checks input completeness up front. Table~\ref{tab:paradigms} sets existing release options side by side against condition-gated execution.
+
+\begin{table}[!t]
+\caption{Comparison of Job Release Mechanisms}
+\label{tab:paradigms}
+\centering
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\columnwidth}{@{}L{2.35cm}XX@{}}
+\toprule
+\textbf{Mechanism} & \textbf{Start condition} & \textbf{Main shortcoming}\\
+\midrule
+Clock schedule & Fixed interval tick & Runs on stale, partial, or idle tables\\
+Sensor polling & Periodic query check & Holds a worker slot while waiting\\
+Single-event hook & One arrival message & Cannot wait across multiple tables\\
+Dataset-aware \cite{airflow} & Producer task exit (AND/OR) & Lacks native $m$-of-$n$ quorum rules\\
+Condition-gated (ours) & Rule over dataset flags holds & Needs a persistent state table\\
+\bottomrule
+\end{tabularx}
+\tdesc{Each row compares how five release models decide when to start a job and where each falls short on multi-table workloads. Only our condition-gated design checks $m$-of-$n$ table readiness without polling.}
+\end{table}
+
+SupplySense AI was built so pipeline eligibility and pipeline execution stay separate (Fig.~\ref{fig:scheduled_vs_proposed}). No more guessing an arrival window on a calendar. Table changes stream through Kafka into MySQL, where an evaluator checks ALL, ANY, QUORUM $m$/$n$, and nested AST rules against current dataset readiness. Only after a rule passes does an atomic row lock release the Airflow DAG, which trains and serves XGBoost demand forecasts to a live React dashboard.
+
+\begin{figure}[!t]
+    \centering
+    \figbox{figures/Picture2.pdf}
+    \caption{Cron-triggered runs (A) compared with event-conditioned release in SupplySense AI (B).}
+    \label{fig:scheduled_vs_proposed}
+    \desc{Panel A shows a timer tick forcing execution even when a joined table is stale, which sends null-padded features downstream. Panel B waits until Kafka arrivals satisfy predicate $C(p)$ before locking the DAG and creating clean forecasts.}
+\end{figure}
+
+Our work contributes: (1) an expression-tree rule evaluator supporting ALL, ANY, QUORUM $m$/$n$, and nested boolean predicates over table readiness; (2) a transactional run-lock and cycle-reset state machine employing SQL unique keys so duplicate Kafka deliveries never trigger a second run; (3) a seven-day replay benchmark on 99,441 Olist orders measuring run counts, wait latency, and CPU hours against a 60-minute cron timer; and (4) an XGBoost evaluation across 70 product categories showing how synchronized inputs protect forecast accuracy.
+
+%==============================================================
+\section{Related Work}
+
+\subsection{Workflow Orchestrators}
+Kepler \cite{ludascher2006} and Pegasus \cite{deelman2015} keep task graphs separate from cluster placement, and Yu and Buyya \cite{yu2005} survey this family of tools around execution policies and fault recovery. Engines in that lineage move downstream only once upstream tasks finish, not when external tables meet joint arrival rules. Barika \textit{et al.} \cite{barika2019} pointed out that same gap in cloud big-data orchestrators and showed how live external feeds lack barrier coordination across sources. Apache Airflow \cite{airflow} added Dataset-aware scheduling in version 2.4 and brought in AND/OR combinations later. Even then, Dataset updates wait on producer DAGs exiting and do not expose an $m$-of-$n$ quorum primitive; polling sensors can watch external tables, though every waiting sensor ties up a worker slot until timeout.
+
+\subsection{Stream Engines and Change Data Capture}
+Apache Flink \cite{carbone2015}, Google's Dataflow model \cite{akidau2015}, and Spark Structured Streaming \cite{armbrust2018} give event-time watermarks and late-data triggers a formal footing inside long-running streaming jobs. Triggers like those release windowed aggregations inside one operator graph; they do not gate separate batch or ML training DAGs across independent tables. On the transport side, Apache Kafka \cite{kreps2011} handles durable log partitioning and Debezium \cite{debezium} pushes every MySQL binary-log change out as JSON. What either tool delivers is clean raw events, while downstream code still has to manage multi-table readiness logic.
+
+\subsection{Input Quality in ML Pipelines}
+Sculley \textit{et al.} \cite{sculley2015} showed how fragile upstream table dependencies bring failure modes that surface only in production ML stacks. Validation tools such as TFX \cite{baylor2017} and Deequ \cite{schelter2018} flag schema drift and missing values, yet those checks still run after a training pipeline has started. Input readiness checks run before execution dispatch in SupplySense AI so incomplete batches never reach training.
+
+\subsection{Demand Forecasting}
+Irregular retail demand makes standard Croston-style estimators biased \cite{syntetos2005}, and tree splits need aligned lagged and rolling columns so missing join records slant forecasts directly. Gradient-boosted decision trees ranked strongly across multi-series retail hierarchies in the M5 competition \cite{makridakis2022}, and XGBoost \cite{chen2016} shows up often for tabular lag features. Table~\ref{tab:related} puts our orchestrator next to earlier frameworks.
+
+\begin{table*}[!t]
+\caption{Summary of Prior Systems and Research Gaps}
+\label{tab:related}
+\centering
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\textwidth}{@{}L{2.2cm}L{2.7cm}XX@{}}
+\toprule
+\textbf{Work} & \textbf{Category} & \textbf{What it offers} & \textbf{Remaining gap}\\
+\midrule
+\cite{ludascher2006,deelman2015} & Workflow systems & Task graph engines and execution placement & Driven by task exits, not table state\\
+\cite{yu2005} & Survey & Grouping of grid workflow scheduling & No multi-table arrival checks\\
+\cite{barika2019} & Survey & Review of cloud big-data orchestration & Notes missing cross-stream synchronization\\
+\cite{airflow} & Scheduler & Dataset triggers with AND/OR logic & No $m$-of-$n$ quorum; sensors consume slots\\
+\cite{carbone2015,armbrust2018} & Stream engines & Combined batch and stream operators & Triggers stay inside one streaming job\\
+\cite{akidau2015} & Stream model & Event-time watermarks and triggers & Not employed to gate independent DAG runs\\
+\cite{kreps2011,debezium} & Log \& CDC & Partitioned delivery and binlog capture & Passes raw updates without readiness rules\\
+\cite{sculley2015} & ML engineering & Documents data-dependency technical debt & Gives no release controller\\
+\cite{baylor2017,schelter2018} & Validation & Automated schema and null checks & Runs after the pipeline already started\\
+\cite{syntetos2005} & Demand models & Unbiased sparse-demand estimators & Assumes upstream data is complete\\
+\cite{makridakis2022,chen2016} & Tree forecasting & Boosted trees over retail hierarchies & Degrades under partial table joins\\
+\textbf{SupplySense AI} & Orchestrator & ALL, ANY, QUORUM, and AST gating & Benchmarked on Olist plus simulated stock\\
+\bottomrule
+\end{tabularx}
+\tdesc{Columns group 17 related works by area, core capability, and the multi-table readiness gap tackled by SupplySense AI.}
+\end{table*}
+
+%==============================================================
+\section{System Architecture and Design}
+
+\subsection{Five-Plane Architecture}
+Control and analytics stay split across five layers in SupplySense AI (Fig.~\ref{fig:arch}). Plane P1 handles replay batches and Debezium CDC events on Kafka topic \texttt{dataset-events} while filters drop duplicate keys. MySQL 8.0 in Plane P2 saves dataset readiness flags and run history inside InnoDB transactions. Any time an arrival flips a dataset flag, Plane P3 checks the declared dependency predicates. Once a predicate holds, Plane P4 takes a row-level lock, triggers the Airflow DAG via REST, and resets consumed flags when the job completes. Down in Plane P5, XGBoost inference runs and pushes telemetry over Server-Sent Events (SSE) into a React analyst workspace.
+
+\begin{figure}[!t]
+    \centering
+    \figbox{figures/Picture3.pdf}
+    \caption{Five-plane layout of SupplySense AI with post-run cycle reset path.}
+    \label{fig:arch}
+    \desc{Events move top-down from Kafka ingestion (P1) through MySQL state storage (P2), rule checks (P3), row-locked Airflow execution (P4), and XGBoost telemetry (P5). The dashed red path resets consumed \textsc{Ready} flags in P2 once P4 exits cleanly.}
+\end{figure}
+
+\subsection{Events and Idempotent Ingestion}
+Let $E=\{e_1,e_2,\dots\}$ stand for messages landing on Kafka's \texttt{dataset-events} topic \cite{kreps2011}. Each message carries $e_i=\langle d_i,t_i,h_i,\mathrm{payload}_i\rangle$, where $d_i\in D$ names the dataset (such as \texttt{Olist\_Orders}, \texttt{Olist\_Order\_Items}, \texttt{Olist\_Payments}, state logistics feeds, or \texttt{inventory}), $t_i$ is arrival time, $h_i$ holds a deterministic event key (MySQL GTID/binlog coordinates in CDC mode or a batch key), and $\mathrm{payload}_i$ carries row counts and metadata.
+
+Since Kafka runs with at-least-once delivery, broker restarts or consumer rebalances can replay recent messages \cite{kleppmann2017}. We did not put a separate cache tier in front of the database; MySQL enforces a unique SQL constraint on event and idempotency keys inside \texttt{dataset\_events}. Replayed copies fail that unique insert cleanly and never re-run evaluation. In \texttt{dataset\_status}, accepted events mark $S(d_i)=\textsc{Ready}$.
+
+\subsection{Dependency Operators}
+Every registered pipeline $p\in P$ declares an input set $D_p\subseteq D$ and a release predicate $C(p)$ over those datasets (Table~\ref{tab:operators}). An ALL rule waits until every table in $D_p$ is ready, which fits financial reconciliation where a single missing feed skews totals:
+\begin{equation}
+C_{\mathrm{ALL}}(D_p)=\bigwedge_{d\in D_p}\I\bigl(S(d)=\textsc{Ready}\bigr)
+\end{equation}
+A QUORUM rule starts once at least $m$ out of $n$ tables arrive ($1<m<n$), so one delayed regional feed does not hold up weekly demand forecasts:
+\begin{equation}
+C_{\mathrm{QUORUM}}(D_p,m)=\I\Bigl(\sum_{d\in D_p}\I\bigl(S(d)=\textsc{Ready}\bigr)\ge m\Bigr)
+\end{equation}
+An ANY rule fires right away when the first listed feed arrives, which fits urgent stock-out alerts or payment-rail monitoring:
+\begin{equation}
+C_{\mathrm{ANY}}(D_p)=\bigvee_{d\in D_p}\I\bigl(S(d)=\textsc{Ready}\bigr)
+\end{equation}
+For finer business logic, the evaluator also reads nested boolean AST trees (\texttt{AND}, \texttt{OR}, \texttt{NOT}) against event attributes. In memory, checking any predicate takes $O(|D_p|)$ time.
+
+\begin{table}[!t]
+\caption{Dependency Operators and Workload Fit}
+\label{tab:operators}
+\centering
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabularx}{\columnwidth}{@{}L{1.65cm}XX@{}}
+\toprule
+\textbf{Operator} & \textbf{Fires when} & \textbf{Example workload}\\
+\midrule
+ALL & Every one of the $n$ inputs is \textsc{Ready} & Revenue and ledger checks\\
+QUORUM & At least $m$ of $n$ inputs are \textsc{Ready} & Demand forecasting (3 of 4 feeds)\\
+ANY & Any single input comes in & Stock-out and payment-rail alerts\\
+\bottomrule
+\end{tabularx}
+\tdesc{Summary of the three core readiness rules checked by Plane P3; the seven-day benchmark uses QUORUM (3 of 4) for the forecasting DAG.}
+\end{table}
+
+\subsection{State Machine and Cycle Reset}
+When several events arrive in a burst, naive triggers start overlapping runs of the same DAG before the first finishes. Algorithm~\ref{alg:release} and Fig.~\ref{fig:flow} prevent overlap using explicit state transitions: \textsc{Waiting} $\to$ \textsc{Evaluating} $\to$ \textsc{Triggered} $\to$ \textsc{Running} $\to$ \textsc{Completed} $\to$ \textsc{Reset} (or \textsc{Failed}). Once $C_p(S)$ turns true, the controller picks up an InnoDB row lock, adds an execution row with a deterministic run ID (\texttt{supplysense\_exec\_<id>\_attempt\_0}), marks the pipeline \textsc{Running}, and starts Airflow. When the job exits cleanly, consumed dataset flags reset back to \textsc{Waiting} and watermarks move forward. On failure, readiness flags stay intact and the failure is written to \texttt{pipeline\_decisions} and \texttt{pipeline\_executions}.
+
+\begin{algorithm}[!t]
+\caption{Event-Conditioned Release and Cycle Reset}
+\label{alg:release}
+\begin{algorithmic}[1]
+\Require event stream $E$; pipelines $P$ with $(D_p, C_p)$; unique key set $H$
+\ForAll{event $e=\langle d,t,h,\mathrm{payload}\rangle$ in $E$}
+  \If{$h\in H$} \State \textbf{continue} \Comment{drop duplicate key}
+  \EndIf
+  \State \textbf{begin transaction}
+  \State insert $e$ (unique key $h\to H$); $S(d)\leftarrow\textsc{Ready}$
+  \ForAll{$p\in P$ with $d\in D_p$ and $\mathrm{state}(p)=\textsc{Waiting}$}
+    \If{$C_p(S)$ holds}
+      \State acquire lock$(p)$; $\mathrm{state}(p)\leftarrow\textsc{Running}$; dispatch$(p)$
+    \EndIf
+  \EndFor
+  \State \textbf{commit}
+\EndFor
+\Statex \textbf{On completion of $p$:}
+\If{run succeeded}
+  \State advance watermark; $S(d)\leftarrow\textsc{Waiting}$ for consumed $d\in D_p$
+\Else
+  \State log \textsc{Failed} in audit table; keep readiness flags
+\EndIf
+\end{algorithmic}
+\end{algorithm}
+
+\begin{figure}[!t]
+    \centering
+    \figbox{figures/Picture4.pdf}
+    \caption{Event handling flow from Kafka ingestion to SQL deduplication, rule check, locking, and cycle reset.}
+    \label{fig:flow}
+    \desc{Duplicate keys drop out early before changing state. Fresh events mark $S(d)=\textsc{Ready}$ inside a transaction, emit \textsc{Block} or take an InnoDB lock to launch Airflow, and either reset consumed flags on success or preserve flags on failure.}
+\end{figure}
+
+\subsection{Orchestration Metrics}
+We call trigger latency $\Lambda_p$ the gap between rule satisfaction and DAG dispatch:
+\begin{equation}
+\Lambda_p=t_{\mathrm{dispatch}}-t_{\mathrm{ready}}
+\end{equation}
+With a fixed schedule of period $T$ and uniform arrival times, expected wait time works out to
+\begin{equation}
+\mathbb{E}[\Lambda_{\mathrm{cron}}]=T/2
+\end{equation}
+or 30 minutes under an hourly tick ($T=60$ min). We count a launch as \emph{redundant} when no new upstream record landed since the prior run, and \emph{premature} when $C(p)$ was false at start time. Waste share is given by
+\begin{equation}
+\rho=N_{\mathrm{red}}/N_{\mathrm{runs}}
+\end{equation}
+
+\subsection{Demand Forecasting Model}
+Once released, a six-stage workflow is kicked off by the Airflow DAG ending with an XGBoost regressor \cite{chen2016,friedman2001}. Options like LightGBM \cite{ke2017}, DeepAR \cite{salinas2020}, and Temporal Fusion Transformers \cite{lim2021} also handle multi-horizon series, yet XGBoost trains in seconds on CPU across repeated event cycles. Unlike per-series ARIMA, Holt--Winters \cite{hyndman2021}, or Croston models \cite{croston1972}, calendar patterns are picked up across categories by a shared tree model. For category $c$ and ISO week $w$, feature code computes 11 strictly causal inputs: lagged weekly sales ($y_{c,w-1}$, $y_{c,w-2}$, $y_{c,w-4}$), 4-week rolling mean and standard deviation, 8-week rolling mean, short-to-long trend ratio, encoded category ID, month, week of year, and quarter. Each boosting step $t$ minimizes
+\begin{equation}
+\mathcal{L}^{(t)}=\sum_{i=1}^{n}\bigl(y_i-\hat{y}_i^{(t-1)}-f_t(\mathbf{x}_i)\bigr)^2+\gamma T+\tfrac{1}{2}\lambda\sum_{j=1}^{T}w_j^2
+\end{equation}
+where $T$ counts leaves in tree $f_t$, $w_j$ holds leaf weights, and $\gamma,\lambda$ keep sparse category slices from overfitting. Predicted values are scored using RMSE, MAE, MAPE, and $R^2$ \cite{hyndman2006}.
+
+\subsection{Stack and Dataset Split}
+Python and FastAPI run the backend with AsyncIO, paired with Apache Kafka 4.3.1 (KRaft mode), Debezium Connect 2.7.3, and Apache Airflow 2.9.3 backed by PostgreSQL metadata storage. MySQL 8.0 serves as the single transactional store for dataset state, audit logs, and forecasts; no external cache tier is needed. New rows are picked up from \texttt{dashboard\_events} by an async poller, handed to FastAPI's \texttt{EventHub}, and pushed as SSE updates to React 18, Tailwind CSS, and Recharts on the frontend.
+
+Our benchmark uses the public Brazilian E-Commerce dataset collected by Olist \cite{olist}. It covers 99,441 customer orders from October 2016 through September 2018 alongside 112,650 items, 103,886 payments, and 32,951 distinct products across 70 categories. Olist leaves out warehouse stock snapshots, so the fourth table in our quorum rule draws from an operational inventory table maintaining 106 simulated SKUs. Those stock rows hold synthetic operational state and are not historical Olist logs. Orders are split strictly by date at May 28, 2018 (Table~\ref{tab:setup}, Fig.~\ref{fig:split}): 79,885 prior orders form historical lags and initial XGBoost weights, while 19,556 later orders stream through Kafka as live arrival events.
+
+\begin{table}[!t]
+\caption{Benchmark Dataset Split and Replay Settings}
+\label{tab:setup}
+\centering
+\small
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\columnwidth}{@{}L{3.0cm}X@{}}
+\toprule
+\textbf{Setting} & \textbf{Details}\\
+\midrule
+Retail dataset & Olist, 99,441 orders (Oct 2016--Sep 2018)\\
+Items / payments & 112,650 / 103,886 rows\\
+Products / categories & 32,951 / 70\\
+Cutoff date & 28 May 2018\\
+Historical partition & 79,885 orders (80.3\%)\\
+Live replay feed & 19,556 orders (19.7\%)\\
+Forecast window & 14 weeks (2018-W22 to 2018-W35)\\
+Replay span & 7 emulated days\\
+Baseline timer & Cron at 60-minute ticks\\
+Gating rule & QUORUM 3 of 4 tables\\
+\bottomrule
+\end{tabularx}
+\tdesc{Lists Olist table counts, the 28 May 2018 chronological cutoff preventing future-data leakage, the 14-week holdout window, and replay settings.}
+\end{table}
+
+\begin{figure}[!t]
+    \centering
+    \figbox{figures/Picture5.pdf}
+    \caption{Olist order split at 28 May 2018 into historical training data and live stream replay.}
+    \label{fig:split}
+    \desc{Horizontal stacked bar of 99,441 orders: the solid navy block (79,885 orders, 80.3\%) builds historical lags and baseline weights, while the hatched block (19,556 orders, 19.7\%) replays through Kafka so forecasts never peek at future orders.}
+\end{figure}
+
+%==============================================================
+\section{Results and Discussion}
+
+\subsection{Run Counts and Compute Savings}
+The 19,556 post-cutoff orders were replayed across an emulated seven-day window under a 60-minute cron timer and under SupplySense AI set up with a 3-of-4 quorum gate (Table~\ref{tab:main}).
+
+\begin{table}[!t]
+\caption{Cron Baseline Versus Event-Conditioned Execution}
+\label{tab:main}
+\centering
+\small
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\columnwidth}{@{}Xrrr@{}}
+\toprule
+\textbf{Measure} & \textbf{Cron, 60 min} & \textbf{SupplySense AI} & \textbf{Delta}\\
+\midrule
+Pipeline runs & 168 & 47 & $-72.0\%$\\
+Redundant runs & 121 (72.0\%) & 0 & $-100\%$\\
+Premature runs & 19 & 0 & $-100\%$\\
+Mean trigger latency & 28.4 min & 4.2 s & $-99.75\%$\\
+Max trigger latency & 59.8 min & 8.1 s & $-99.77\%$\\
+CPU time & 14.82 h & 4.15 h & $-72.0\%$\\
+Audit and dedup overhead & untracked & 11.4 ms & n/a\\
+Forecast $R^2$ & 0.8124 & 0.8806 & $+8.39\%$\\
+\bottomrule
+\end{tabularx}
+\tdesc{Seven-day replay comparison. Negative delta numbers for runs, latency, and CPU hours mark reductions relative to the 60-minute cron baseline.}
+\end{table}
+
+Across seven days, the hourly clock kicked off 168 jobs (Fig.~\ref{fig:runs}). Exactly 121 of those runs (72.0\%) saw zero new entries since the last tick, and 19 runs (11.3\%) fired before upstream feeds finished landing (Table~\ref{tab:trigger}). Compute per execution stayed roughly equal at 5.3 min in both setups, so cutting starts from 168 down to 47 lowered total CPU usage from 14.82 h to 4.15 h (Fig.~\ref{fig:cpu}), while SupplySense AI ran 47 times—once per satisfied quorum—so neither idle nor early starts happened.
+
+\begin{figure}[!t]
+    \centering
+    \figbox{figures/Picture6.pdf}
+    \caption{Total, redundant, and premature pipeline runs over the seven-day replay.}
+    \label{fig:runs}
+    \desc{Grouped bars contrast 168 cron starts (121 redundant runs and 19 premature launches) against 47 SupplySense AI runs (zero redundant or premature starts).}
+\end{figure}
+
+\begin{table}[!t]
+\caption{Breakdown of Pipeline Starts by Input Readiness}
+\label{tab:trigger}
+\centering
+\small
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\columnwidth}{@{}Xrr@{}}
+\toprule
+\textbf{Run type} & \textbf{Cron, 60 min} & \textbf{SupplySense AI}\\
+\midrule
+All starts & 168 & 47\\
+Starts with no new data & 121 (72.0\%) & 0\\
+Premature starts & 19 (11.3\%) & 0\\
+Starts with fresh data & 47 (28.0\%) & 47 (100\%)\\
+Mean CPU per run & 5.29 min & 5.30 min\\
+\bottomrule
+\end{tabularx}
+\\[2pt]
+{\footnotesize Overlap note: Premature cron runs are tallied separately and can overlap the other rows.}
+\tdesc{Sorts every start over seven days by table freshness at launch; percentages for cron use 168 total runs as denominator.}
+\end{table}
+
+\begin{figure}[!t]
+    \centering
+    \figbox{figures/Picture7.pdf}
+    \caption{Total CPU hours used across the seven-day replay window.}
+    \label{fig:cpu}
+    \desc{Horizontal bars show cumulative CPU hours: 14.82 h under hourly cron versus 4.15 h under SupplySense AI, a 72.0\% drop from skipping 121 idle cycles.}
+\end{figure}
+
+\subsection{Trigger Latency by Stage}
+Mean and peak trigger delay are plotted on a log scale in Fig.~\ref{fig:latency}. Hourly scheduling meant waiting 28.4 min on average—close to the expected $T/2=30$ min mean—and up to 59.8 min in the worst case. SupplySense AI brought mean delay down to 4.2 s and peak delay to 8.1 s. Measuring each architectural plane (Table~\ref{tab:stage}) shows that Kafka ingestion, SQL deduplication, and AST rule checks finish in under 70 ms combined; nearly all of the 4.2 s delay comes from Airflow DAG initialization and task spin-up.
+
+\begin{table}[!t]
+\caption{Latency Measurements Across System Planes}
+\label{tab:stage}
+\centering
+\small
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\columnwidth}{@{}Xrr@{}}
+\toprule
+\textbf{Stage} & \textbf{Measured time} & \textbf{Plane}\\
+\midrule
+Kafka ingestion & $<45$ ms & P1\\
+SQL dedup and audit write & 11.4 ms & P1, P2\\
+AST rule check & $<12$ ms & P3\\
+Trigger to Airflow dispatch & 4.2 s (mean) & P4\\
+SSE push to frontend & $<120$ ms & P5\\
+\bottomrule
+\end{tabularx}
+\tdesc{Per-plane timing from Kafka arrival (P1) to React UI update (P5); Airflow DAG startup accounts for most of the 4.2 s dispatch latency.}
+\end{table}
+
+\begin{figure}[!t]
+    \centering
+    \figbox{figures/Picture8.pdf}
+    \caption{Mean and maximum trigger delay on a log scale for cron versus SupplySense AI.}
+    \label{fig:latency}
+    \desc{Log-scale bars show the gap between hourly cron wait times (28.4 min mean, 59.8 min max) and SupplySense AI (4.2 s mean, 8.1 s max).}
+\end{figure}
+
+\subsection{Category Demand Forecast Results}
+Keeping input partitions in sync directly helps forecast accuracy. Across the 14-week holdout window over all 70 categories, XGBoost reached a volume-weighted $R^2$ of 0.8806 under SupplySense AI, compared with 0.8124 when fed by cron runs affected by 19 partial joins (Table~\ref{tab:xgb}, Fig.~\ref{fig:r2}). On the six highest-volume categories, $R^2$ stayed between 0.8690 and 0.8942. Unit RMSE climbs with weekly sales volume—from 3.84 units/week on watches and gifts up to 8.14 on bed, bath, and table—while relative MAPE holds steady between 12.4\% and 16.3\% (Fig.~\ref{fig:rmse_vol}).
+
+\begin{table}[!t]
+\caption{XGBoost Holdout Accuracy on Top Categories and All 70 Categories}
+\label{tab:xgb}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\columnwidth}{@{}Xrrrrr@{}}
+\toprule
+\textbf{Product category} & \textbf{Vol.} & \textbf{RMSE} & \textbf{MAE} & \textbf{MAPE} & \textbf{$R^2$}\\
+\midrule
+Bed, bath and table & 184.2 & 8.14 & 5.92 & 12.4\% & 0.8942\\
+Health and beauty & 152.6 & 6.78 & 4.88 & 13.1\% & 0.8875\\
+Sports and leisure & 121.4 & 5.42 & 3.96 & 14.6\% & 0.8810\\
+Computer accessories & 98.7 & 4.65 & 3.41 & 15.2\% & 0.8763\\
+Furniture and decor & 92.1 & 4.21 & 3.12 & 14.9\% & 0.8791\\
+Watches and gifts & 74.5 & 3.84 & 2.78 & 16.3\% & 0.8690\\
+All 70 (wtd.\ avg.) & -- & 3.42 & 2.45 & 14.8\% & 0.8806\\
+\bottomrule
+\end{tabularx}
+\tdesc{Mean weekly units sold are given by Vol.\ across the 14-week test split. RMSE and MAE are in units per week; the bottom row shows the volume-weighted average over all 70 categories.}
+\end{table}
+
+\begin{figure}[!t]
+    \centering
+    \figbox{figures/Picture9.pdf}
+    \caption{Category $R^2$ scores versus the 70-category cron baseline.}
+    \label{fig:r2}
+    \desc{Bars show XGBoost $R^2$ from 0.869 (Watches \& Gifts) to 0.894 (Bed \& Bath), with a 70-category weighted average of 0.881 (teal bar) well above the 0.8124 cron dashed line.}
+\end{figure}
+
+\begin{figure}[!t]
+    \centering
+    \figbox{figures/Picture10.pdf}
+    \caption{Unit RMSE plotted against mean weekly sales volume for the top six categories.}
+    \label{fig:rmse_vol}
+    \desc{Scatter points and the dashed trend line show unit RMSE rising linearly with weekly demand volume (74.5 to 184.2 units/week), while MAPE stays bounded between 12.4\% and 16.3\%.}
+\end{figure}
+
+\subsection{Comparison and Limitations}
+Table~\ref{tab:compare} places SupplySense AI beside cron schedules, Airflow sensors, and Airflow Datasets, while Fig.~\ref{fig:improve} gathers the measured gains over the cron baseline. Two bounds limit these tests. First, the benchmark pairs one historical retail dataset with a simulated operational inventory table. Second, each mode ran once over an accelerated seven-day replay trace, not across repeated randomized trials, so cross-run variance is not reported here.
+
+\begin{table}[!t]
+\caption{Feature Comparison Across Release Mechanisms}
+\label{tab:compare}
+\centering
+\footnotesize
+\renewcommand{\arraystretch}{1.1}
+\begin{tabularx}{\columnwidth}{@{}L{1.9cm}L{1.7cm}L{1.3cm}L{1.2cm}X@{}}
+\toprule
+\textbf{Approach} & \textbf{Trigger} & \textbf{Multi-table} & \textbf{$m$-of-$n$ quorum} & \textbf{Idle cost}\\
+\midrule
+Cron schedule & Clock tick & None & No & Fires when idle\\
+Airflow sensors \cite{airflow} & Polling & Per sensor & No & Holds worker slot\\
+Airflow Datasets \cite{airflow} & Task exit & AND / OR & Not native & None\\
+SupplySense AI & Kafka events & ALL / ANY & Yes & None\\
+\bottomrule
+\end{tabularx}
+\tdesc{Contrasts how each orchestrator triggers jobs, combines many tables, supports $m$-of-$n$ quorums, and employs worker slots when idle.}
+\end{table}
+
+\begin{figure}[!t]
+    \centering
+    \figbox{figures/Picture11.pdf}
+    \caption{Measured percentage improvements of SupplySense AI over the 60-minute cron baseline.}
+    \label{fig:improve}
+    \desc{Horizontal bars plot relative change against hourly cron: $-72.0\%$ fewer runs and CPU hours, $-100\%$ redundant and premature starts, $-99.75\%$ mean wait latency, and $+8.39\%$ forecast $R^2$.}
+\end{figure}
+
+%==============================================================
+\section{Conclusion and Future Work}
+Fixed-timer batch scheduling is replaced by SQL-backed dependency checks over streaming datasets in SupplySense AI. Across a seven-day replay of 99,441 Olist orders plus a simulated stock feed, a 3-of-4 quorum gate cut pipeline runs from 168 down to 47, stopped all idle and early launches, cut mean trigger delay from 28.4 minutes to 4.2 seconds, and saved 72.0\% of CPU hours. Across 70 categories, clean upstream joins also lifted downstream XGBoost $R^2$ from 0.8124 up to 0.8806.
+
+Three items remain open for follow-up work: adaptive quorum thresholds tuned from observed feed arrival lags, multi-region evaluator state replicated through Raft consensus \cite{ongaro2014}, and multi-trial variance runs against live ERP and warehouse streams.
+
+%==============================================================
+\begin{thebibliography}{99}
+
+\bibitem{wang2016} G. Wang, A. Gunasekaran, E. W. T. Ngai, and T. Papadopoulos, ``Big data analytics in logistics and supply chain management: Certain investigations for research and applications,'' \emph{Int. J. Production Economics}, vol. 176, pp. 98--110, 2016.
+
+\bibitem{dean2008} J. Dean and S. Ghemawat, ``MapReduce: Simplified data processing on large clusters,'' \emph{Commun. ACM}, vol. 51, no. 1, pp. 107--113, 2008.
+
+\bibitem{zaharia2010} M. Zaharia, M. Chowdhury, M. J. Franklin, S. Shenker, and I. Stoica, ``Spark: Cluster computing with working sets,'' in \emph{Proc. 2nd USENIX Workshop Hot Topics Cloud Comput. (HotCloud)}, Boston, MA, USA, 2010, pp. 1--7.
+
+\bibitem{zaharia2016} M. Zaharia \emph{et al.}, ``Apache Spark: A unified engine for big data processing,'' \emph{Commun. ACM}, vol. 59, no. 11, pp. 56--65, 2016.
+
+\bibitem{barika2019} M. Barika, S. Garg, A. Y. Zomaya, L. Wang, A. van Moorsel, and R. Ranjan, ``Orchestrating big data analysis workflows in the cloud: Research challenges, survey, and future directions,'' \emph{ACM Comput. Surv.}, vol. 52, no. 5, art. 95, 2019.
+
+\bibitem{airflow} Apache Software Foundation, ``Data-aware scheduling and Dataset dependencies,'' Apache Airflow Documentation, ver. 2.9.3, 2024. [Online]. Available: \url{https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/datasets.html}
+
+\bibitem{kreps2011} J. Kreps, N. Narkhede, and J. Rao, ``Kafka: A distributed messaging system for log processing,'' in \emph{Proc. 6th Int. Workshop Netw. Meets Databases (NetDB)}, Athens, Greece, 2011, pp. 1--7.
+
+\bibitem{zaharia2018} M. Zaharia \emph{et al.}, ``Accelerating the machine learning lifecycle with MLflow,'' \emph{IEEE Data Eng. Bull.}, vol. 41, no. 4, pp. 39--45, 2018.
+
+\bibitem{ludascher2006} B. Lud\"ascher \emph{et al.}, ``Scientific workflow management and the Kepler system,'' \emph{Concurrency Comput., Pract. Exper.}, vol. 18, no. 10, pp. 1039--1065, 2006.
+
+\bibitem{deelman2015} E. Deelman \emph{et al.}, ``Pegasus, a workflow management system for science automation,'' \emph{Future Gener. Comput. Syst.}, vol. 46, pp. 17--35, 2015.
+
+\bibitem{yu2005} J. Yu and R. Buyya, ``A taxonomy of scientific workflow systems for grid computing,'' \emph{ACM SIGMOD Rec.}, vol. 34, no. 3, pp. 44--49, 2005.
+
+\bibitem{carbone2015} P. Carbone, A. Katsifodimos, S. Ewen, V. Markl, S. Haridi, and K. Tzoumas, ``Apache Flink: Stream and batch processing in a single engine,'' \emph{IEEE Data Eng. Bull.}, vol. 38, no. 4, pp. 28--38, 2015.
+
+\bibitem{akidau2015} T. Akidau \emph{et al.}, ``The dataflow model: A practical approach to balancing correctness, latency, and cost in massive-scale, unbounded, out-of-order data processing,'' \emph{Proc. VLDB Endow.}, vol. 8, no. 12, pp. 1792--1803, 2015.
+
+\bibitem{armbrust2018} M. Armbrust \emph{et al.}, ``Structured Streaming: A declarative API for real-time applications in Apache Spark,'' in \emph{Proc. ACM SIGMOD Int. Conf. Manage. Data}, 2018, pp. 601--613.
+
+\bibitem{debezium} Debezium Project, ``Debezium: Reliable change data capture for modern data architectures,'' Red Hat, 2024. [Online]. Available: \url{https://debezium.io}
+
+\bibitem{sculley2015} D. Sculley \emph{et al.}, ``Hidden technical debt in machine learning systems,'' in \emph{Proc. Adv. Neural Inf. Process. Syst. (NIPS)}, 2015, pp. 2503--2511.
+
+\bibitem{baylor2017} D. Baylor \emph{et al.}, ``TFX: A TensorFlow-based production-scale machine learning platform,'' in \emph{Proc. 23rd ACM SIGKDD Int. Conf. Knowl. Discovery Data Mining}, 2017, pp. 1387--1395.
+
+\bibitem{schelter2018} S. Schelter, D. Lange, P. Schmidt, M. Celikel, F. Biessmann, and A. Grafberger, ``Automating large-scale data quality verification,'' \emph{Proc. VLDB Endow.}, vol. 11, no. 12, pp. 1781--1794, 2018.
+
+\bibitem{syntetos2005} A. A. Syntetos and J. E. Boylan, ``The accuracy of intermittent demand estimates,'' \emph{Int. J. Forecasting}, vol. 21, no. 2, pp. 303--314, 2005.
+
+\bibitem{makridakis2022} S. Makridakis, E. Spiliotis, and V. Assimakopoulos, ``M5 accuracy competition: Results, findings, and conclusions,'' \emph{Int. J. Forecasting}, vol. 38, no. 4, pp. 1346--1364, 2022.
+
+\bibitem{chen2016} T. Chen and C. Guestrin, ``XGBoost: A scalable tree boosting system,'' in \emph{Proc. 22nd ACM SIGKDD Int. Conf. Knowl. Discovery Data Mining (KDD)}, San Francisco, CA, USA, 2016, pp. 785--794.
+
+\bibitem{kleppmann2017} M. Kleppmann, \emph{Designing Data-Intensive Applications}. Sebastopol, CA, USA: O'Reilly Media, 2017.
+
+\bibitem{friedman2001} J. H. Friedman, ``Greedy function approximation: A gradient boosting machine,'' \emph{Ann. Statist.}, vol. 29, no. 5, pp. 1189--1232, 2001.
+
+\bibitem{ke2017} G. Ke \emph{et al.}, ``LightGBM: A highly efficient gradient boosting decision tree,'' in \emph{Proc. Adv. Neural Inf. Process. Syst. (NIPS)}, 2017, pp. 3146--3154.
+
+\bibitem{salinas2020} D. Salinas, V. Flunkert, J. Gasthaus, and T. Januschowski, ``DeepAR: Probabilistic forecasting with autoregressive recurrent networks,'' \emph{Int. J. Forecasting}, vol. 36, no. 3, pp. 1181--1191, 2020.
+
+\bibitem{lim2021} B. Lim, S. {\"O}. Ar{\i}k, N. Loeff, and T. Pfister, ``Temporal Fusion Transformers for interpretable multi-horizon time series forecasting,'' \emph{Int. J. Forecasting}, vol. 37, no. 4, pp. 1748--1764, 2021.
+
+\bibitem{hyndman2021} R. J. Hyndman and G. Athanasopoulos, \emph{Forecasting: Principles and Practice}, 3rd ed. Melbourne, Australia: OTexts, 2021.
+
+\bibitem{croston1972} J. D. Croston, ``Forecasting and stock control for intermittent demands,'' \emph{Oper. Res. Quart.}, vol. 23, no. 3, pp. 289--303, 1972.
+
+\bibitem{hyndman2006} R. J. Hyndman and A. B. Koehler, ``Another look at measures of forecast accuracy,'' \emph{Int. J. Forecasting}, vol. 22, no. 4, pp. 679--688, 2006.
+
+\bibitem{olist} Olist, ``Brazilian E-Commerce Public Dataset by Olist,'' Kaggle, 2018. [Online]. Available: \url{https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce}
+
+\bibitem{ongaro2014} D. Ongaro and J. Ousterhout, ``In search of an understandable consensus algorithm,'' in \emph{Proc. USENIX Annu. Tech. Conf. (ATC)}, Philadelphia, PA, USA, 2014, pp. 305--319.
+
+\end{thebibliography}
+
+\end{document}
