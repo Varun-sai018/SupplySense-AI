@@ -1,16 +1,16 @@
 # SupplySense AI
 
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%20%7C%203.13-blue.svg)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688.svg)](https://fastapi.tiangolo.com)
-[![Apache Kafka](https://img.shields.io/badge/Apache%20Kafka-4.3%20KRaft-231F20.svg)](https://kafka.apache.org/)
-[![XGBoost](https://img.shields.io/badge/XGBoost-Demand%20Forecast-EB5424.svg)](https://xgboost.ai/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-Observability%20API-009688.svg)](https://fastapi.tiangolo.com)
+[![Apache Kafka](https://img.shields.io/badge/Apache%20Kafka-4.3.1%20KRaft-231F20.svg)](https://kafka.apache.org/)
+[![Apache Airflow](https://img.shields.io/badge/Apache%20Airflow-2.9.3-017CEE.svg)](https://airflow.apache.org/)
+[![XGBoost](https://img.shields.io/badge/XGBoost-2.1.1-EB5424.svg)](https://xgboost.ai/)
 [![MySQL 8.0](https://img.shields.io/badge/MySQL-8.0%20InnoDB-4479A1.svg)](https://www.mysql.com/)
-[![React 18](https://img.shields.io/badge/React-18.3%20%7C%20Vite-61DAFB.svg)](https://react.dev/)
-[![Docker Compose](https://img.shields.io/badge/Docker-Compose%20v2-2496ED.svg)](https://www.docker.com/)
+[![React 18](https://img.shields.io/badge/React-18.3%20%7C%20Vite%205.4-61DAFB.svg)](https://react.dev/)
 
-**SupplySense AI** is an enterprise-grade, event-conditioned data pipeline orchestrator and predictive demand forecasting platform. It eliminates rigid time-based cron schedules by dynamically evaluating dataset readiness conditions across distributed Kafka event streams before triggering downstream ML inference and ETL workloads.
+**SupplySense AI** is an event-conditioned data-pipeline orchestrator, dependency rule engine, and demand forecasting platform. Instead of relying on blind wall-clock (`cron`) schedules, it evaluates dataset readiness predicates and real-time operational business rules over MySQL and Kafka streams before dispatching downstream ETL and XGBoost forecasting workloads.
 
-> **Core Philosophy:** *Execute downstream computational workloads only when upstream data dependencies are synchronized, validated, and ready — never simply because a clock elapsed.*
+> **Core Principle:** *Execute downstream pipelines only when upstream dependencies are synchronized, deduplicated, and validated — never simply because a timer elapsed.*
 
 ---
 
@@ -18,245 +18,246 @@
 
 ```mermaid
 flowchart TD
-    subgraph Ingestion["1. Ingestion & Streaming Layer"]
-        OlistStream["Real Olist E-Commerce Stream\n(19,556 Orders chronologically batched)"]
-        CDC["MySQL CDC / Debezium\n(Binlog Change Data Capture)"]
-        Kafka{{"Apache Kafka\ntopic: dataset-events"}}
+    subgraph Ingestion["1. Data & Event Sources"]
+        OlistStream["Olist Replay & Simulators\n(19,556 Part 2 Stream Orders)"]
+        OrdersAPI["Operational Orders REST & Webhooks\n(Square HMAC / Store POS)"]
+        CDC["Debezium 2.7.3 Binlog CDC\n+ CDCBatcher"]
+        Kafka{{"Apache Kafka 4.3.1 (KRaft)\ntopic: dataset-events"}}
     end
 
-    subgraph DependencyLayer["2. Dynamic Dependency Engine"]
-        Consumer["Kafka Partition Consumer\n(services/dependency-engine)"]
-        AST["AST Condition Evaluator\n• Condition ALL (Core Triad: Orders + Items + Payments)\n• Condition QUORUM (3/4 Regional State Hubs: SP, RJ, MG, RS)\n• Condition ANY (Payment Settlement Fast-Path)"]
-        AuditLog[("MySQL: pipeline_decisions\n(TRIGGER / BLOCK audit)")]
+    subgraph StateEngine["2. Transactional State & Dependency Engine"]
+        MySQL[("Host MySQL 8.0 InnoDB\ndataset_metadata | dataset_events")]
+        Eval["Hybrid Consumer & AST Evaluator\nALL | QUORUM (3/4) | ANY | AND/OR/NOT\nBusiness Rules A, B, C"]
+        AuditLog[("pipeline_decisions\n(TRIGGER / BLOCK Audit Log)")]
     end
 
-    subgraph OrchestrationLayer["3. Execution & Pipeline Runner"]
-        IdempotencyCheck{"Idempotency Gate\n(triggering_event_id)"}
-        Runner["Automated Pipeline Runner\n(services/pipeline-runner)"]
-        Airflow["Apache Airflow 2.9 REST API\n(Optional Hybrid Orchestration)"]
+    subgraph Orchestration["3. Execution, ML & Self-Healing"]
+        Runner["Idempotent Pipeline Runner\n(UNIQUE pipeline_name + triggering_event_id)"]
+        Airflow["Apache Airflow 2.9.3 (:18080)\n6-Task DAG (supplysense_demand_forecast)"]
+        LocalHandlers["LOCAL Execution Handlers\n(Feature Store, Forecast, Reorder, SIM)"]
+        Reaper["Stale Execution Reaper & Retry\n(Bounded Exponential Jitter Backoff <= 3)"]
     end
 
-    subgraph MLLayer["4. Machine Learning & Feature Store"]
-        FeatureStore["Lag-7 & Rolling Feature Store\n(operational_demand_features)"]
-        XGBoost["XGBoost Regressor Engine\n(70 Categories, R² = 0.8806)"]
-        Predictions[("MySQL: operational_forecast_results\n& forecast_results")]
-    end
-
-    subgraph ObservabilityLayer["5. Observability & User Interfaces"]
-        ObsAPI["FastAPI Observability Service\n(Port 8000 // Real-Time SSE Hub)"]
-        Dashboard["Executive Analytics Dashboard\n(Port 5173 // Pipeline & Revenue KPIs)"]
-        Workstation["3-Column Analyst Workstation\n(Port 5173/forecasts // Real-Time Canvas)"]
+    subgraph Observability["4. Observability, Governance & Web UI"]
+        ObsAPI["FastAPI + Uvicorn (:8000)\nREST API + SSE EventHub Journal"]
+        WebUI["React 18 + Vite UI (:5173)\nDashboard, Forecasts, Dependencies, Simulation"]
     end
 
     OlistStream --> Kafka
+    OrdersAPI --> MySQL
     CDC --> Kafka
-    Kafka --> Consumer --> AST
-    AST --> AuditLog
-    AST -- TRIGGER --> IdempotencyCheck
-    IdempotencyCheck -- Valid Cycle --> Runner
-    Runner --> FeatureStore --> XGBoost --> Predictions
-    Runner -.-> Airflow
-    Predictions -.-> ObsAPI
-    AuditLog -.-> ObsAPI
-    ObsAPI -.-> Dashboard
-    ObsAPI -.-> Workstation
+    Kafka --> Eval
+    MySQL <--> Eval
+    Eval --> AuditLog
+    Eval -- TRIGGER --> Runner
+    Runner --> Airflow
+    Runner --> LocalHandlers
+    Reaper --> Runner
+    Airflow --> ObsAPI
+    LocalHandlers --> ObsAPI
+    AuditLog --> ObsAPI
+    ObsAPI -- REST & SSE /events/stream --> WebUI
 ```
 
 ---
 
 ## Key System Capabilities
 
-### 1. Multi-Condition Dependency Engine
-- **`Condition ALL` (Core Triad):** Requires concurrent synchronization of orders, order items, and payment datasets before triggering forward demand forecasting.
-- **`Condition QUORUM` (3 of 4 State Hubs):** Tolerates regional logistics delays by executing regional dispatch when at least 3 out of 4 critical federal states (SP, RJ, MG, RS) have reported sync events.
-- **`Condition ANY` (Payment Rails Fast-Path):** Dispatches immediate settlement jobs upon arrival of Boleto, Credit Card, or Voucher transactions.
+### 1. Multi-Condition Dependency & Rule Engine
+- **`Condition ALL` (Core Triad):** Requires concurrent synchronization of `Olist_Orders`, `Olist_Order_Items`, and `Olist_Payments` before executing downstream forecasting.
+- **`Condition QUORUM` (3 of 4 Regional Hubs):** Tolerates logistics delays by executing regional dispatch once at least `3` of `4` state hubs (`SP`, `RJ`, `MG`, `RS`) report ready.
+- **`Condition ANY` (Payment Rails Fast-Path):** Triggers settlement pipelines immediately on arrival of Boleto, Credit Card, or Voucher payment events.
+- **Configured Business Rules (`Rules A / B / C`):**
+  - **Rule A (Cart Abandonment):** Evaluates rolling session drop-off (`> 25%`) during configured peak hours with cooldown suppression.
+  - **Rule B (Inventory Reorder):** Evaluates `available_quantity < reorder_threshold`, online supplier status, and zero duplicate pending orders before dispatching replenishment.
+  - **Rule C (Payment Failure Spike):** Monitors a rolling `50`-transaction window, raising and auto-resolving incident alerts below the configured `92%` success threshold.
 
-### 2. High-Precision Machine Learning Forecasting
-- **Algorithm:** XGBoost Regressor (`xgboost-v1`, tree depth 6, learning rate 0.05, objective `reg:squarederror`).
-- **Data Provenance:** Strict chronological split on real Brazilian E-Commerce data (99,441 transactions):
-  - **Part 1 (Historical Training):** 79,885 orders (2016-09 through 2018-05-28).
-  - **Part 2 (Streaming Simulation):** 19,556 orders streamed in chronological batches to Kafka.
-  - **Holdout Test Set:** 14 calendar weeks (770 evaluation records across 70 product categories).
-- **Benchmarked Accuracy:**
-  - **$R^2 = 0.8806$** (variance explained)
-  - **$\text{MAPE} = 14.8\%$**
-  - **$\text{RMSE} = 3.42$** | **$\text{MAE} = 2.18$**
+### 2. Chronological XGBoost Forecasting & Empirical Benchmarking
+- **Chronological Partitioning (`99,441` Olist Orders, cutoff `2018-05-28`):**
+  - **Part 1 Historical Split:** `79,885` orders (`80.3%`) used for feature engineering, training (`2016-09`–`2018-02`), and validation tuning (`2018-02-19`–`2018-05-21`, `807` evaluation rows).
+  - **Part 2 Stream Split:** `19,556` orders (`19.7%`) reserved for chronological Kafka replay simulation.
+  - **Test Holdout Evaluation:** `14` calendar weeks (`2018-05-28`–`2018-08-27`, `770` rows across `70` forecast categories) evaluated strictly without future leakage.
+- **Verified Holdout Benchmarks (`ml/results/model_comparison.json`):**
+  - **Validation Split (`807` rows):** Naive `T-1` Baseline (`MAE = 7.9802`, `RMSE = 15.3196`, `R² = 0.8992`) vs. XGBoost (`MAE = 8.3003`, `RMSE = 16.6854`, `R² = 0.8804`).
+  - **Test Holdout Split (`770` rows):** Naive `T-1` Baseline (`MAE = 9.4636`, `RMSE = 17.9912`, `R² = 0.8351`) vs. XGBoost (`MAE = 9.4257` / `+0.40%` MAE cut, `RMSE = 18.6006`, `R² = 0.8238`).
+  - Keeping both models in run-scoped `model_comparison.json` artifacts transparently shows that while XGBoost improves holdout MAE, weekly `T-1` persistence remains a strong quadratic baseline in sparse retail series.
 
-### 3. Dual-Interface Web Observability
-- **Executive Operations Dashboard (`/`):**
-  - Top-level 4-step orchestration flow banner for external stakeholders.
-  - Category-level GMV & physical sales volume charts across Brazil's top 10 retail sectors.
-  - Top 10 bestselling individual products (SKUs) and catalog price-tier distributions.
-  - Zero-blocking UI architecture with sub-millisecond initial paint.
-- **Advanced 3-Column Analyst Workstation (`/forecasts`):**
-  - **Left Panel (Controls):** JSON/CSV raw data importer, temporal aggregation toggles (Hourly, Daily, Weekly), confidence interval & moving average sliders, and one-click report export.
-  - **Center Panel (Interactive Canvas):** Switchable between Multi-Series Line Chart (with actual overlay and CI bounds), Area Accumulation Chart, and a Prediction Variance Heatmap Matrix.
-  - **Right Panel (Operations Grid):** Raw data grid with cell-level inline editing, multi-column sorting, regex search, and an interactive execution log terminal.
+### 3. Live Web Observability & RBAC Approval Governance
+- **Executive Dashboard (`/`):** Code-split into 6 lazy-loaded tabs covering live pipeline operations, forecast coverage summaries, historical GMV & payment rails, MySQL product catalog & SKU/price-tier charts (`73` categories, `32,951` SKUs, `3,095` sellers across `23` states), provenance transparency (`13` datasets), and live operational inventory (`106` tracked SKUs in `WH-SP-01`).
+- **Demand Forecasting & Approvals (`/forecasts`):** Interactive multi-category weekly demand trajectory explorer, SKU history detail modal, validation/holdout verification tables, and a role-based (`OPERATOR` / `MANAGER` / `ADMIN`) Human-in-the-Loop replenishment approval workflow.
+- **Dependency Engine (`/dependencies`):** Live rule registry fetched directly from `/api/observability/dependencies/rules`, dynamic dataset/pipeline filters, decision audit trail, and event stream inspection.
+- **Executions (`/executions`), Datasets (`/datasets`), and Simulation Lab (`/simulation`):** Run-scoped artifact explorer, dataset readiness monitoring, chronological Olist replay controls, and isolated `SIM-*` end-to-end tests.
 
-### 4. Enterprise Resilience & Idempotency
-- **Strict Idempotency:** Guarded by `UNIQUE KEY (pipeline_name, triggering_event_id)` preventing duplicate executions on replayed Kafka events.
-- **Stale Execution Reaper:** Automatically recovers orphaned or stalled jobs using configurable timeouts and exponential backoff.
-- **Clean Shutdown Protocol:** Gracefully terminates async background workers and event loop listeners on `SIGINT` / `SIGTERM`.
+### 4. Resilience & Concurrency Guarantees
+- **Deduplication & Locking:** Enforces `UNIQUE (dataset_name, source_change_id)` on `dataset_events`, InnoDB `SELECT ... FOR UPDATE SKIP LOCKED` claim semantics, and `UNIQUE (pipeline_name, triggering_event_id)` on `pipeline_executions`.
+- **Self-Healing Execution Reaper:** Reconciles stale `RUNNING` jobs (`> 1800s`) against live Airflow DAG state and retries transient failures up to `3` times with jittered exponential backoff.
 
 ---
 
 ## Technology Stack
 
-| Component | Technology | Version | Purpose |
-|---|---|---|---|
-| **Language Runtime** | Python | 3.11 / 3.13 | Primary application runtime |
-| **API Framework** | FastAPI + Uvicorn | 0.115+ | Observability REST & Server-Sent Events (SSE) |
-| **Event Streaming** | Apache Kafka | 4.3 (KRaft) | High-throughput distributed event messaging |
-| **Database** | MySQL Server | 8.0 | Operational feature store & relational metadata |
-| **ML Engine** | XGBoost + scikit-learn | 2.1+ | Gradient boosted tree forecasting models |
-| **Frontend Framework** | React + Vite | 18.3 / 5.4 | High-density real-time analyst interfaces |
-| **Styling & Charts** | Tailwind CSS + Recharts | 3.4 / 2.12 | Technical dark UI & data visualizations |
-| **Containerization** | Docker Compose | 3.8 | Multi-service local environment orchestration |
+| Layer | Technology | Version / Configuration |
+|---|---|---|
+| **Runtime** | Python | `3.11+` / `3.13` |
+| **API & Streaming Hub** | FastAPI + Uvicorn | REST + Server-Sent Events (`dashboard_events` replay journal) |
+| **Event Bus & CDC** | Apache Kafka + Debezium Connect | Kafka `4.3.1` (KRaft) + Debezium `2.7.3` |
+| **Database** | MySQL Server (Host) | `8.0` InnoDB (`20` SQL migrations `001`–`020`) |
+| **Orchestration** | Apache Airflow + Local Runner | Airflow `2.9.3` (`LocalExecutor` on Postgres 15) + `LOCAL` dispatcher |
+| **ML Engine** | XGBoost + scikit-learn + pandas | `xgboost==2.1.1`, 11 leak-free `T-1` features |
+| **Frontend** | React + Vite + Tailwind + Recharts | React `18.3`, Vite `5.4`, Tailwind `3.4`, Recharts `2.12` (`React.lazy` split) |
 
 ---
 
 ## Repository Structure
 
-```
-SupplySense-AI/
-├── config/                 # Centralized environment & service settings
+```text
+capstone/
+├── common/                 # Shared MySQL connection pooling & utilities
+├── config/                 # Environment-backed application settings
+├── dags/                   # Apache Airflow DAG (supplysense_demand_forecast.py)
 ├── database/
-│   ├── migrations/         # SQL migrations 001–020 (Applied sequentially)
-│   └── seeds/              # Seed scripts for operational inventory
-├── docs/                   # Architectural blueprints & demo runbooks
-├── frontend/               # React 18 + Vite frontend workspace
+│   ├── migrations/         # Sequential MySQL DDL migrations (001–020)
+│   └── seeds/              # Operational inventory & supplier seed scripts
+├── docs/                   # Architecture docs, IEEE papers, figures, Review-II report
+├── frontend/               # React 18 + Vite web UI
 │   └── src/
-│       ├── api/            # Centralized API client & HTTP interceptors
-│       ├── components/     # Reusable UI cards, tables, and modals
-│       └── pages/          # Dashboard, Forecasts, Datasets, Dependencies, Executions
+│       ├── api/            # Axios REST client
+│       ├── components/     # Modular workspace panels & dashboard/ tab components
+│       ├── hooks/          # SSE event stream lifecycle hook
+│       └── pages/          # Lazy-loaded routes (Dashboard, Forecasts, Dependencies, etc.)
 ├── ml/
-│   ├── features/           # Lag-7 feature engineering & category encodings
-│   ├── models/             # Trained XGBoost serialized model binaries
-│   └── results/            # Model performance benchmarks & holdout evaluations
-├── scripts/                # Operational CLI scripts & verification runners
+│   ├── features/           # Chronological lag & rolling feature builders
+│   ├── models/             # XGBoost training & evaluation scripts
+│   └── results/            # Model comparison JSONs & execution-scoped artifact dirs
+├── Olist/                  # Raw Brazilian Olist e-commerce CSV dataset files
+├── scripts/                # Operational demos, Olist Kafka replay, and verification CLIs
 ├── services/
-│   ├── dependency-engine/  # Kafka consumer & AST condition evaluation engine
-│   ├── feature_pipeline/   # Rolling window feature matrix builder
-│   ├── forecasting/        # Forward inference execution service
-│   ├── observability/      # FastAPI telemetry server & SSE event hub
-│   ├── pipeline-runner/    # Idempotent pipeline dispatcher & handlers
-│   └── simulator/          # Kafka real-time Olist chronological stream replay
-└── tests/
-    ├── integration/        # Database and pipeline integration test suites
-    └── unit/               # Mocked unit tests for evaluator, APIs, and rules
+│   ├── cdc-adapter/        # CDC event normalization, batcher & Debezium connector config
+│   ├── dependency-engine/  # Hybrid MySQL/Kafka consumer, AST evaluator & Rules A/B/C
+│   ├── feature_pipeline/   # Operational lag-feature computation handlers
+│   ├── forecasting/        # Forward inference & holdout forecasting handlers
+│   ├── observability/      # FastAPI REST API, analyst SQL service, RBAC approvals & SSE
+│   ├── pipeline-runner/    # Idempotent dispatcher, stale reaper & exponential retry
+│   ├── realtime-api/       # Operational POS order ingestion & webhook router
+│   └── simulator/          # Isolated E2E simulation & Olist historical replay engine
+├── tests/
+│   ├── integration/        # 13 end-to-end MySQL, Airflow, and pipeline integration suites
+│   └── unit/               # 38 unit test modules (498 unit tests)
+├── .env.example            # Host environment template
+├── .env.docker.example     # Container environment template
+├── docker-compose.yml      # Kafka, Debezium, Postgres, and Airflow Compose stack
+└── requirements.txt        # Python dependencies
 ```
 
 ---
 
-## Quickstart Guide
+## Quickstart Guide (Windows PowerShell)
 
 ### 1. Prerequisites
-- **Python 3.11+** installed with virtual environment support.
-- **Node.js 18+** & **npm** for the frontend application.
-- **Docker Desktop** (with Compose v2) for Kafka and MySQL.
+- **Python 3.11+**
+- **Node.js 18+** & **npm**
+- **MySQL 8.0** running locally on host port `3306` (`DB_NAME=supplysense`)
+- **Docker Desktop** *(optional — required only for Kafka, Debezium CDC, and Airflow containers)*
 
-### 2. Environment Setup
-Clone the repository and initialize the Python virtual environment:
+### 2. Environment & Dependencies
 ```powershell
-git clone git@github-old:Varun-sai018/SupplySense-AI.git
+git clone https://github.com/Varun-sai018/SupplySense-AI.git
 cd SupplySense-AI
 
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-```
-
-Copy the environment template:
-```powershell
 Copy-Item .env.example .env
 ```
+*(Configure `.env` with your local `DB_USER`, `DB_PASSWORD`, and `DB_NAME=supplysense`, and apply migrations under `database/migrations/` in numeric order `001`–`020` on initial MySQL setup.)*
 
-### 3. Launch Docker Infrastructure
-Start the Kafka broker and MySQL database container:
+### 3. Verify Host MySQL Connection
+```powershell
+Test-NetConnection -ComputerName 127.0.0.1 -Port 3306
+```
+
+### 4. Start Docker Infrastructure *(Optional — Kafka, Debezium & Airflow)*
 ```powershell
 docker compose up -d
 ```
-*Database migrations (`001` through `020`) apply automatically on initial MySQL boot.*
+Starts `supplysense-kafka` (`9092`), `supplysense-debezium` (`8083`), `supplysense-postgres`, `supplysense-airflow-webserver` (`18080`), and `supplysense-airflow-scheduler`.
 
-### 4. Start the Observability Backend
-In your primary terminal, launch the FastAPI server:
+### 5. Start the FastAPI Backend (`:8000`)
+From the repository root in **Terminal 1**:
 ```powershell
-.\.venv\Scripts\python.exe -m uvicorn services.observability.main:app --host 127.0.0.1 --port 8000 --reload
+.\.venv\Scripts\python.exe -m uvicorn services.observability.main:app --host 127.0.0.1 --port 8000
 ```
-- API Health Check: [http://127.0.0.1:8000/health](http://127.0.0.1:8000/health)
-- Swagger OpenAPI Docs: [http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)
+- **Health Check:** `http://127.0.0.1:8000/health`
+- **Swagger UI:** `http://127.0.0.1:8000/docs`
 
-### 5. Start the React Frontend
-In a secondary terminal, start the Vite development server:
+### 6. Start the React + Vite Frontend (`:5173`)
+In **Terminal 2**:
 ```powershell
 cd frontend
 npm install
-npm run dev
+npm run dev -- --host 127.0.0.1 --port 5173
 ```
-- Executive Dashboard: [http://127.0.0.1:5173](http://127.0.0.1:5173)
-- Real-Time Forecast Workstation: [http://127.0.0.1:5173/forecasts](http://127.0.0.1:5173/forecasts)
+- **Executive Dashboard:** `http://127.0.0.1:5173/`
+- **Forecasting & Approvals:** `http://127.0.0.1:5173/forecasts`
 
-### 6. Run the Dependency Engine (Optional for Live Kafka Streaming)
-In a third terminal, start the Kafka stream listener:
+### 7. Standalone Hybrid Dependency Worker *(Optional — Kafka/Hybrid Mode)*
+In **Terminal 3** (when Kafka is running):
 ```powershell
-.\.venv\Scripts\python.exe -m services.dependency-engine.main
+.\.venv\Scripts\python.exe services\dependency-engine\main.py --transport HYBRID
 ```
+
+### 8. Stopping Services
+- Press `Ctrl + C` in the FastAPI, Vite, and Dependency Engine terminals.
+- If Docker Compose was started: `docker compose down`
 
 ---
 
-## Service Endpoints & Port Map
+## Core API Endpoints
 
-| Component | URL / Address | Credentials / Notes |
+| Method | Endpoint | Purpose |
 |---|---|---|
-| **Executive Dashboard** | `http://127.0.0.1:5173` | React 18 + Tailwind |
-| **Analyst Workstation** | `http://127.0.0.1:5173/forecasts` | 3-Column Real-Time Workstation |
-| **Observability API** | `http://127.0.0.1:8000` | FastAPI ASGI Server |
-| **API Documentation** | `http://127.0.0.1:8000/docs` | Interactive Swagger UI |
-| **Apache Kafka Broker** | `localhost:9092` | KRaft Mode (No Zookeeper) |
-| **MySQL Database** | `localhost:3306` | User: `root` / Pass: `root` / DB: `supplysense` |
+| `GET` | `/health` | Service liveness and MySQL database connectivity status |
+| `GET` | `/api/observability/summary` | Execution counts, dataset readiness summary, and latest forecast run |
+| `GET` | `/api/observability/executions` | Paginated execution history with durations, retries, and artifact metadata |
+| `GET` | `/api/observability/executions/{id}/model-comparison` | Validation & test holdout Naive vs. XGBoost benchmark metrics |
+| `GET` | `/api/observability/datasets` | Live synchronization state and versions for the `13` registered datasets |
+| `GET` | `/api/observability/dependencies` | Evaluated `ALL`, `QUORUM`, and `ANY` pipeline predicates |
+| `GET` | `/api/observability/dependencies/rules` | Live backend registry for Rules A, B, and C thresholds & expressions |
+| `GET` | `/api/observability/dependencies/decisions` | Audit log of `TRIGGER` and `BLOCK` decisions |
+| `GET` | `/api/observability/forecasts` | Forecast execution list with `has_benchmark` availability flags |
+| `GET` | `/api/observability/forecasts/{id}/category-trends` | Multi-category weekly demand predictions & historical actual overlays |
+| `GET` | `/api/observability/forecasts/{id}/products` | SKU-level weekly demand estimates, stock coverage, and stockout risk |
+| `GET` | `/api/observability/analyst/metrics` | Live MySQL financial (`GMV`, payment rails), product (`SKU` revenue, price tiers), and provenance data |
+| `GET` | `/api/observability/recommendations` | Forecast-conditioned SKU replenishment recommendations & `/approvals` queue |
+| `GET` | `/api/observability/events/stream` | Server-Sent Events (SSE) live stream backed by `dashboard_events` |
 
 ---
 
-## Core API Reference
+## Testing & Verification
 
-All observability endpoints are non-blocking and optimized for real-time dashboards:
-
-| Method | Endpoint | Description |
-|---|---|---|
-| `GET` | `/health` | Liveness check and MySQL database connectivity |
-| `GET` | `/api/observability/summary` | Global pipeline execution counts, success rates, and active dataset sync status |
-| `GET` | `/api/observability/executions` | Paginated pipeline executions list with duration, status, and artifact locations |
-| `GET` | `/api/observability/datasets` | Real-time status for all 13 registered datasets |
-| `GET` | `/api/observability/dependencies` | Configured dependency conditions (`ALL`, `QUORUM`, `ANY`) and evaluated readiness states |
-| `GET` | `/api/observability/dependencies/events` | Stream of live Kafka dataset update events with payload metadata |
-| `GET` | `/api/observability/forecasts` | Aggregated demand forecast model execution runs |
-| `GET` | `/api/observability/forecasts/{id}/category-trends` | 14-week predicted category trends formatted for charting engines |
-| `GET` | `/api/observability/forecasts/{id}/products` | Product-level (SKU) demand estimates, prices, and stockout risk |
-| `GET` | `/api/observability/events/stream` | Server-Sent Events (SSE) real-time feed for instantaneous client sync |
-
----
-
-## Testing & Quality Assurance
-
-The platform includes a comprehensive test suite of **over 220 automated unit and integration tests** validating data idempotency, condition evaluation, AST rules, and API endpoints:
-
+Run the automated Python unit test suite:
 ```powershell
-# Run the entire test suite
-.\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_*.py"
+.\.venv\Scripts\python.exe -B -m unittest discover -s tests/unit -p "test_*.py"
+```
+- Latest full unit run: **`498` tests executed (`493` passed, `5` conditional live-DB skips when standalone discovery checks local DB availability, `0` failures)**.
+
+Run targeted unit or integration suites:
+```powershell
+# Analyst dashboard, observability & forecast tests
+.\.venv\Scripts\python.exe -B -m unittest tests/unit/test_analyst_dashboard.py tests/unit/test_observability.py
+
+# Real-time pipeline E2E integration test (requires running MySQL instance)
+.\.venv\Scripts\python.exe -B -m unittest tests/integration/test_phase5_realtime_pipeline_e2e.py
 ```
 
-To run targeted test modules:
+Build the production frontend bundle (`vite build`):
 ```powershell
-# Unit tests (Mocked, no external dependencies required)
-.\.venv\Scripts\python.exe -m unittest tests/unit/test_hybrid_dependency_engine.py
-
-# Integration tests (Requires running MySQL instance)
-.\.venv\Scripts\python.exe -m unittest tests/integration/test_phase5_realtime_pipeline_e2e.py
+cd frontend
+npm run build
 ```
 
 ---
 
 ## License
 
-This project is released under the **MIT License**.
-Distributed for enterprise research and advanced agentic data pipeline engineering.
+Released under the **MIT License**.
